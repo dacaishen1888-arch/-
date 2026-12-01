@@ -1,7 +1,7 @@
 import { readFileSync } from "fs";
 import path from "path";
 import { describe, expect, it } from "vitest";
-import { addDays, analyzeDates, analyzeWindow, bmrOf, calcTargets, dayDiff, entryFromFood, foodFromEntry, formatShanghai, isBaseFoodName, isTrain, lastNDays, mondayOf, movingAverage, needsTrainCarb, r0, streakCount, sumEntries, weekDates, weeklyDeficit, migrateProteinTargets, migrateWheySupplement, WHEY_DOSE, WHEY_SCOOP, weekBalance, weekday, PROFILE_DEFAULT, type Entry, type Food, type Profile } from "../src/logic";
+import { addDays, analyzeDates, analyzeWindow, bmrOf, calcTargets, dayDiff, dayKindOf, entryFromFood, foodFromEntry, formatShanghai, isBaseFoodName, isTrain, lastNDays, mondayOf, movingAverage, needsTrainCarb, r0, resolveDayKind, streakCount, sumEntries, todayAnalysis, weekDates, weeklyDeficit, migrateProteinTargets, migrateWheySupplement, WHEY_DOSE, WHEY_SCOOP, weekBalance, weekday, PROFILE_DEFAULT, type Entry, type Food, type Profile } from "../src/logic";
 
 const profile: Profile = { h: "170", w: "82", age: "34", bf: "", act: "1.6", def: "18" };
 const e = (id: number, k: number, p: number, c = 0, f = 0, grams = 100): Entry => ({ id, meal: "午餐", name: "食物", grams, k, p, c, f });
@@ -22,6 +22,10 @@ describe("Shanghai dates", () => {
     expect(isTrain("2026-11-07")).toBe(false);
     expect(isTrain("2026-11-08")).toBe(false);
     expect(isTrain("2026-11-09")).toBe(true);
+    expect(dayKindOf("2026-11-06")).toBe("train");
+    expect(dayKindOf("2026-11-07")).toBe("cardio");
+    expect(dayKindOf("2026-11-08")).toBe("rest");
+    expect(dayKindOf("2026-12-02")).toBe("train");
   });
 });
 
@@ -53,18 +57,23 @@ describe("sums and the 7-day window", () => {
     const sat = "2026-11-07";
     const trainK = calcTargets(profile, true).kcal;
     const restK = calcTargets(profile, false).kcal;
-    expect(trainK).toBeGreaterThan(restK);
+    const cardioK = calcTargets(profile, "cardio").kcal;
+    expect(trainK).toBeGreaterThan(cardioK);
+    expect(cardioK).toBeGreaterThan(restK);
     const w = analyzeWindow({
       [fri]: [e(1, trainK, 200)],
       [sat]: [e(2, restK, 200)],
     }, "2026-11-08", profile);
     expect(w.days.find((d) => d.date === fri)?.targetK).toBe(trainK);
-    expect(w.days.find((d) => d.date === sat)?.targetK).toBe(restK);
+    expect(w.days.find((d) => d.date === fri)?.kind).toBe("train");
+    expect(w.days.find((d) => d.date === sat)?.targetK).toBe(cardioK);
+    expect(w.days.find((d) => d.date === sat)?.kind).toBe("cardio");
+    expect(w.days.find((d) => d.date === "2026-11-08")?.kind).toBe("rest");
     expect(w.withinCount).toBe(2);
     expect(w.overCount).toBe(0);
     expect(w.days.find((d) => d.date === fri)?.status).toBe("未超标");
     expect(w.days.find((d) => d.date === sat)?.status).toBe("未超标");
-    expect(w.avgTargetKLogged).toBe(r0((trainK + restK) / 2));
+    expect(w.avgTargetKLogged).toBe(r0((trainK + cardioK) / 2));
     expect(w.pHitLogged).toBe(2);
   });
   it("does not treat unlogged days as protein hits", () => {
@@ -238,7 +247,8 @@ describe("v35 protein migration", () => {
 
 describe("carb-cycle analytics", () => {
   const pr = PROFILE_DEFAULT;
-  const train = calcTargets(pr, true);
+    const train = calcTargets(pr, true);
+  const cardio = calcTargets(pr, "cardio");
   const rest = calcTargets(pr, false);
   const food = (id: number, k: number, p: number, c: number, f: number): Entry => ({ id, meal: "午餐", name: "a", grams: 100, k, p, c, f });
   it("uses each day's own target and excludes unlogged days from averages and must-reach counts", () => {
@@ -253,8 +263,9 @@ describe("carb-cycle analytics", () => {
     expect(by("2026-11-06").targetK).toBe(train.kcal);
     expect(by("2026-11-06").targetC).toBe(train.c);
     expect(by("2026-11-07").train).toBe(false);
-    expect(by("2026-11-07").targetK).toBe(rest.kcal);
-    expect(by("2026-11-07").targetC).toBe(rest.c);
+    expect(by("2026-11-07").kind).toBe("cardio");
+    expect(by("2026-11-07").targetK).toBe(cardio.kcal);
+    expect(by("2026-11-07").targetC).toBe(cardio.c);
     expect(by("2026-11-06").adherence).toBe(100);
     expect(by("2026-11-08").status).toBe("未记录");
     expect(w.proteinDays).toBe(3);
@@ -273,11 +284,12 @@ describe("carb-cycle analytics", () => {
     expect(w.trainCarbReached).toBe(1);
     expect(w.trainAvg.days).toBe(2);
     expect(w.trainAvg.targetK).toBe(train.kcal);
-    expect(w.restAvg.days).toBe(1);
-    expect(w.restAvg.k).toBe(rest.kcal - 100);
-    expect(w.restAvg.targetK).toBe(rest.kcal);
+    expect(w.cardioAvg.days).toBe(1);
+    expect(w.cardioAvg.k).toBe(rest.kcal - 100);
+    expect(w.cardioAvg.targetK).toBe(cardio.kcal);
+    expect(w.restAvg.days).toBe(0);
     expect(w.unlogged).toBe(4);
-    const deficit = r0(((train.tdee - train.kcal) + (train.tdee - train.kcal) + (rest.tdee - (rest.kcal - 100))) / 3);
+    const deficit = r0(((train.tdee - train.kcal) + (train.tdee - train.kcal) + (cardio.tdee - (rest.kcal - 100))) / 3);
     expect(w.avgDeficit).toBe(deficit);
   });
 });
@@ -290,12 +302,14 @@ describe("week balance", () => {
   it("sums only logged days and compares fat surplus with carb shortfall", () => {
     const w = analyzeWindow({
       "2026-11-06": [food(1, train.kcal - 100, train.pMin, train.cMin - 40, train.f + 10)],
-      "2026-11-07": [food(2, rest.kcal + 50, rest.pMin, rest.cMin - 20, rest.f + 8)],
+      "2026-11-08": [food(2, rest.kcal + 50, rest.pMin, rest.cMin - 20, rest.f + 8)],
     }, "2026-11-08", pr);
     const b = weekBalance(w);
     expect(b.logged).toBe(2);
     expect(b.days.filter((d) => !d.logged)).toHaveLength(5);
-    expect(b.days.find((d) => d.date === "2026-11-08")?.logged).toBe(false);
+    expect(b.days.find((d) => d.date === "2026-11-07")?.logged).toBe(false);
+    expect(b.days.find((d) => d.date === "2026-11-07")?.kind).toBe("cardio");
+    expect(b.days.find((d) => d.date === "2026-11-08")?.kind).toBe("rest");
     expect(b.carbShortG).toBe(60);
     expect(b.carbShortKcal).toBe(240);
     expect(b.fatOverG).toBe(18);
@@ -395,7 +409,7 @@ describe("natural week", () => {
     const done = weekBalance(w, "2026-11-16");
     expect(done.partial).toBe(false);
     expect(done.days.every((d) => !d.future)).toBe(true);
-    expect(done.kcalTarget).toBe(train.kcal * 5 + rest.kcal * 2);
+    expect(done.kcalTarget).toBe(train.kcal * 5 + calcTargets(pr, "cardio").kcal + rest.kcal);
     expect(done.kcalActual).toBe(train.kcal - 100 + rest.kcal);
     expect(done.logged).toBe(2);
   });
@@ -420,8 +434,56 @@ describe("v46 whey scoop migration", () => {
   });
 });
 
+describe("December day types", () => {
+  const pr = PROFILE_DEFAULT;
+  const food = (id: number, k: number, p: number, c: number, f: number): Entry => ({ id, meal: "午餐", name: "a", grams: 100, k, p, c, f });
+  it("keeps Mon–Fri at 2115, Saturday near 1880, and Sunday at 1725, with protein enough at 160", () => {
+    const train = calcTargets(pr, "train");
+    const cardio = calcTargets(pr, "cardio");
+    const rest = calcTargets(pr, "rest");
+    expect(train).toMatchObject({ kcal: 2115, pMin: 160, pMax: 175, cMin: 220, cMax: 240, c: 220, f: 51 });
+    expect(cardio).toMatchObject({ kcal: 1880, pMin: 160, pMax: 175, cMin: 140, cMax: 160, c: 140, cRef: 160, f: 58 });
+    expect(rest).toMatchObject({ kcal: 1725, pMin: 160, pMax: 175, cMin: 100, cMax: 120, c: 100, f: 61 });
+    expect(calcTargets(pr, true).kcal).toBe(2115);
+    expect(calcTargets(pr, false).kcal).toBe(1725);
+    const week = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"];
+    expect(week.map(dayKindOf)).toEqual(["train", "train", "train", "train", "train", "cardio", "rest"]);
+    expect(dayKindOf("2026-12-02")).toBe("train");
+    const wed = analyzeDates({ "2026-12-02": [food(1, 2115, 160, 220, 51)] }, ["2026-12-02"], pr).days[0];
+    expect(wed.kind).toBe("train");
+    expect(wed.targetK).toBe(2115);
+    expect(wed.targetCMax).toBe(240);
+    const hit = todayAnalysis({ k: 1500, p: 160, c: 140, f: 40 }, cardio, "cardio");
+    expect(hit.lines.find((l) => l.name === "蛋白")).toMatchObject({ tone: "done", chip: "已吃够" });
+    expect(hit.lines.find((l) => l.name === "碳水")).toMatchObject({ tone: "done" });
+    const stretch = todayAnalysis({ k: 1500, p: 170, c: 140, f: 40 }, cardio, "cardio");
+    expect(stretch.lines.find((l) => l.name === "蛋白")?.tone).toBe("done");
+    const short = todayAnalysis({ k: 1500, p: 159, c: 139, f: 40 }, cardio, "cardio");
+    expect(short.lines.find((l) => l.name === "蛋白")?.text).toContain("还差 1g");
+    expect(short.lines.find((l) => l.name === "碳水")?.text).toContain("还差 1g");
+  });
+  it("lets one day be overridden and keeps a customized setting", () => {
+    const custom: Profile = { ...pr, tk: "2200", tf: "40", pLo: "168", mk: "1900", mf: "55" };
+    expect(calcTargets(custom, "train")).toMatchObject({ kcal: 2200, f: 40, pMin: 168, cMin: 220 });
+    expect(calcTargets(custom, "cardio")).toMatchObject({ kcal: 1900, f: 55, cMin: 140, cMax: 160 });
+    expect(calcTargets(custom, "rest").kcal).toBe(1725);
+    const kinds = { "2026-12-05": "rest", "2026-12-07": "cardio" };
+    expect(resolveDayKind("2026-12-05", kinds)).toBe("rest");
+    expect(resolveDayKind("2026-12-06", kinds)).toBe("rest");
+    expect(resolveDayKind("2026-12-07", kinds)).toBe("cardio");
+    const w = analyzeDates({
+      "2026-12-05": [food(1, 1725, 160, 100, 61)],
+      "2026-12-07": [food(2, 1880, 160, 140, 58)],
+    }, ["2026-12-05", "2026-12-07"], pr, undefined, kinds);
+    expect(w.days[0]).toMatchObject({ kind: "rest", targetK: 1725, targetC: 100 });
+    expect(w.days[1]).toMatchObject({ kind: "cardio", targetK: 1880, targetC: 140 });
+    const saved = analyzeDates({ "2026-12-05": [food(3, 2000, 160, 140, 58)] }, ["2026-12-05"], pr, { "2026-12-05": { kcal: 2000, p: 150, c: 130, f: 70 } }, kinds);
+    expect(saved.days[0]).toMatchObject({ targetSource: "saved", targetK: 2000, targetPMin: 150, targetCMin: 130, targetF: 70, kind: "rest" });
+  });
+});
+
 describe("service worker", () => {
-  it("bumps the cache to ct-v47", () => {
-    expect(readFileSync(path.join(process.cwd(), "public/sw.js"), "utf8")).toContain('const C = "ct-v47"');
+  it("bumps the cache to ct-v48", () => {
+    expect(readFileSync(path.join(process.cwd(), "public/sw.js"), "utf8")).toContain('const C = "ct-v48"');
   });
 });
