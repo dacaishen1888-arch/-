@@ -450,6 +450,50 @@ export function entryFromFood(f: Food, grams: number, meal: string): Omit<Entry,
   };
 }
 
+export function formatMacro(n: number): string {
+  if (!Number.isFinite(n)) return "0";
+  const x = Math.round(n * 10) / 10;
+  return Number.isInteger(x) ? String(x) : x.toFixed(1);
+}
+
+/** Protein/kcal for the saved serving. Without a unit, macros are per 100g. */
+export function servingAmount(f: Pick<Food, "g" | "su"> & Partial<Record<"k" | "p" | "c" | "f", number>>, key: "k" | "p" | "c" | "f"): number {
+  const per = f[key] ?? 0;
+  const count = f.g > 0 ? f.g : 1;
+  const raw = f.su ? per * count : per * count / 100;
+  return Math.round(raw * 10) / 10;
+}
+
+export function myFoodLabel(f: Food): string {
+  const portion = f.su ? `${formatMacro(f.g > 0 ? f.g : 1)}${f.su}` : `${formatMacro(f.g || 0)}g`;
+  return `${f.n} · ${portion} · 蛋白 ${formatMacro(servingAmount(f, "p"))}g · ${formatMacro(servingAmount(f, "k"))}kcal`;
+}
+
+export function routineBaseName(name: string): string {
+  return name.replace(/\s*×[\d.]+$/, "").trim() || "常规";
+}
+
+export function uniqueRoutineName(name: string, taken: { has(value: string): boolean }): string {
+  const base = routineBaseName(name);
+  if (!taken.has(base)) return base;
+  let i = 2;
+  while (taken.has(`${base} ${i}`)) i += 1;
+  return `${base} ${i}`;
+}
+
+/** One routine per food. Existing routines stay; names that collide get a numeric suffix. */
+export function addSeparateRoutines(existing: Record<string, Entry[]>, items: Omit<Entry, "id">[]): Record<string, Entry[]> {
+  const next: Record<string, Entry[]> = { ...existing };
+  const taken = new Set(Object.keys(next));
+  items.forEach((entry) => {
+    const base = routineBaseName(entry.name);
+    const key = uniqueRoutineName(base, taken);
+    taken.add(key);
+    next[key] = [{ ...entry, id: 1, name: base, qty: undefined }];
+  });
+  return next;
+}
+
 export function isBaseFoodName(name: string, baseNames: readonly string[]): boolean {
   return baseNames.some((b) => name === b || name.startsWith(b + " "));
 }

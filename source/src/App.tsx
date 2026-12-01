@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { type ChangeEvent, useRef, Page, Section, Text, Grid, Input, Select, Button, Segmented, Rows, Table, LineChart, WeekBars, Properties, Callout, NumberedList, Toggle, Steps, Floating, Fragment, useGrokTheme, useState, useEffect, useMemo } from "grok/canvas";
-import { MEALS, PROFILE_DEFAULT, QTY_CHIPS, WHEY_DOSE, WHEY_NOTE, WHEY_SCOOP, addDays, analyzeWindow, applyQty, calcTargets, carbWhy, clampQty, migrateProteinTargets, migrateWheySupplement, dayDiff, dayKindLabel, dayKindOf, dayKindShort, dueReminders, entryFromFood, entryFromSupplement, fatLeftLabel, foodFromEntry as foodFromEntryEx, formatQty, holdPress, isBaseFoodName, isSameFoodName, markReminderSeen, mergeSearchFoods, movingAverage, needsTrainCarb, pickReminder, proteinBand, r0, resolveDayKind, scaleEntryGrams, scaleEntryKcal, seenReminders, shanghaiClock, shanghaiToday, streakCount, suggestMeal, todayAnalysis, weekBalance, weekday, weekDates, mondayOf, analyzeDates, weeklyDeficit, type Body, type DayKind, type Entry, type Food, type HoldEvent, type HoldState, type Profile, type Reminder, type SavedDayTarget } from "./logic";
+import { MEALS, PROFILE_DEFAULT, QTY_CHIPS, WHEY_DOSE, WHEY_NOTE, WHEY_SCOOP, addDays, addSeparateRoutines, analyzeWindow, applyQty, calcTargets, carbWhy, clampQty, migrateProteinTargets, migrateWheySupplement, dayDiff, dayKindLabel, dayKindOf, dayKindShort, dueReminders, entryFromFood, entryFromSupplement, fatLeftLabel, foodFromEntry as foodFromEntryEx, formatMacro, formatQty, holdPress, isBaseFoodName, isSameFoodName, markReminderSeen, mergeSearchFoods, movingAverage, myFoodLabel, needsTrainCarb, pickReminder, proteinBand, r0, resolveDayKind, scaleEntryGrams, scaleEntryKcal, seenReminders, servingAmount, shanghaiClock, shanghaiToday, streakCount, suggestMeal, todayAnalysis, weekBalance, weekday, weekDates, mondayOf, analyzeDates, weeklyDeficit, type Body, type DayKind, type Entry, type Food, type HoldEvent, type HoldState, type Profile, type Reminder, type SavedDayTarget } from "./logic";
 import { AiChat } from "./AiChat";
 import { callAi, entriesFromPending, loadAi, pendingToFood, type AiCfg, type AiItem } from "./aiChat";
 
@@ -1286,6 +1286,12 @@ export default function App() {
   const [rtEdit, setRtEdit] = useState<boolean>(false);
   const [edNew, setEdNew] = useState<string>("");
   const [rq, setRq] = useState<string>("");
+  const [rtBatch, setRtBatch] = useState<boolean>(false);
+  const [rtQ, setRtQ] = useState<string>("");
+  const [rtG, setRtG] = useState<string>("");
+  const [rtMeal, setRtMeal] = useState<string>(() => { try { const s = sessionStorage.getItem("ct_meal_pick"); if (s && (MEALS as readonly string[]).includes(s)) return s; } catch (e) { /* ignore */ } return suggestMeal(shanghaiClock(new Date()).h); });
+  const [rtPicks, setRtPicks] = useState<{ key: string; f: Food; g: string; meal: string }[]>([]);
+  const rtSeq = useRef(0);
   const [edMeal, setEdMeal] = useState<string>(() => { try { const s = sessionStorage.getItem("ct_meal_pick"); if (s && (MEALS as readonly string[]).includes(s)) return s; } catch (e) { /* ignore */ } return suggestMeal(shanghaiClock(new Date()).h); });
   const [addMeal, setAddMeal] = useState<string>(edMeal);
   const chooseMeal = (m: string, which: "add" | "edit") => { try { sessionStorage.setItem("ct_meal_pick", m); } catch (e) { /* ignore */ } if (which === "add") setAddMeal(m); else setEdMeal(m); };
@@ -1506,7 +1512,14 @@ export default function App() {
   const routine: Entry[] = tpls[rkey] || [];
   const tk = (es: Entry[]) => r0(es.reduce((a: number, e: Entry) => a + e.k, 0));
   useEffect(() => { const same = (a: Entry[], b: Entry[]) => !!a && a.length === b.length && a.every((e: Entry, i: number) => e.name === b[i].name && Math.round(e.k) === Math.round(b[i].k)); const st = toTpl(sampleT, ["早餐", "训练后", "午餐", "晚餐", "加餐"]), sr = toTpl(sampleR, ["早餐", "午餐", "加餐", "晚餐"]); const drop: string[] = []; if (same(tpls["训练日常规"], st)) drop.push("训练日常规"); if (same(tpls["休息日常规"], sr)) drop.push("休息日常规"); if (!drop.length) return; setTpls((T: Record<string, Entry[]>) => { const c = { ...T }; drop.forEach((n: string) => delete c[n]); return c; }); setTplDef((D: { train: string; rest: string }) => ({ train: drop.includes(D.train) ? "" : D.train, rest: drop.includes(D.rest) ? "" : D.rest })); }, []);
-  const askNew = (es: Entry[]) => { const n = (window.prompt("常规名称", es.length ? `${date} 的饮食` : "") || "").trim(); if (!n) return; if (tpls[n] && !window.confirm(`覆盖已有的“${n}”？`)) return; setTpls((T: Record<string, Entry[]>) => ({ ...T, [n]: es.map((e: Entry, i: number) => ({ ...e, id: i })) })); setRtEdit(true); setEdName(n); setEdNew(n); flash(`已保存常规“${n}”`); setTimeout(() => document.getElementById("rt-ed")?.scrollIntoView({ behavior: "smooth" }), 50); };
+  const askNew = (es: Entry[]): boolean => { const n = (window.prompt("套餐名称", es.length ? `${date} 的饮食` : "") || "").trim(); if (!n) return false; if (tpls[n] && !window.confirm(`覆盖已有的“${n}”？`)) return false; setTpls((T: Record<string, Entry[]>) => ({ ...T, [n]: es.map((e: Entry, i: number) => ({ ...e, id: i })) })); setRtEdit(true); setEdName(n); setEdNew(n); flash(`已保存套餐“${n}”`); setTimeout(() => document.getElementById("rt-ed")?.scrollIntoView({ behavior: "smooth" }), 50); return true; };
+  const saveSeparate = (items: Omit<Entry, "id">[], done: string) => { if (!items.length) { flash("先点选食物"); return false; } setTpls((T: Record<string, Entry[]>) => addSeparateRoutines(T, items)); flash(done); return true; };
+  const batchEntries = () => rtPicks.map((p: { key: string; f: Food; g: string; meal: string }) => entryFromFood(p.f, parseFloat(p.g) || p.f.g, p.meal));
+  const toggleRt = (f: Food) => { const g = rtG.trim() || String(f.g); setRtPicks((ps: { key: string; f: Food; g: string; meal: string }[]) => { const hit = ps.find((p: { key: string; f: Food; g: string; meal: string }) => p.f.n === f.n && p.g === g && p.meal === rtMeal); if (hit) return ps.filter((p: { key: string; f: Food; g: string; meal: string }) => p.key !== hit.key); return [...ps, { key: `${f.n}-${rtSeq.current++}`, f, g, meal: rtMeal }]; }); };
+  const saveBatchSplit = () => { const es = batchEntries(); if (!saveSeparate(es, `已分开保存 ${es.length} 条常规`)) return; setRtPicks([]); setRtQ(""); setRtG(""); setRtBatch(false); };
+  const saveBatchCombo = () => { const es = batchEntries().map((e: Omit<Entry, "id">, i: number) => ({ ...e, id: i + 1 })); if (es.length < 2) { flash(es.length ? "一份套餐至少两样。想各自独立，点分开保存" : "先点选食物"); return; } if (!askNew(es)) return; setRtPicks([]); setRtQ(""); setRtG(""); setRtBatch(false); };
+  const saveTodaySplit = () => { if (!entries.length) { flash("今天还没有记录"); return; } saveSeparate(entries, `已把今天 ${entries.length} 样分开存为常规`); };
+  const splitTemplate = (name: string) => { const es = tpls[name] || []; if (es.length < 2) return; if (!window.confirm(`把“${name}”拆成 ${es.length} 条单独常规？原来的套餐会去掉。`)) return; setTpls((T: Record<string, Entry[]>) => { const rest = { ...T }; delete rest[name]; return addSeparateRoutines(rest, es); }); setTplDef((D: { train: string; rest: string }) => ({ train: D.train === name ? "" : D.train, rest: D.rest === name ? "" : D.rest })); if (edName === name) setEdName(""); flash(`已把“${name}”拆成 ${es.length} 条常规`); };
   const tp = (es: Entry[]) => r0(es.reduce((a: number, e: Entry) => a + e.p, 0));
   const edItems: Entry[] = tpls[edName] || [];
   const setEd = (f: (es: Entry[]) => Entry[]) => setTpls((T: Record<string, Entry[]>) => ({ ...T, [edName]: f(T[edName] || []) }));
@@ -1515,6 +1528,9 @@ export default function App() {
   const setG = (id: number, v: string) => { const ng = parseFloat(v); if (!(ng > 0)) return; setEd((es: Entry[]) => es.map((e: Entry) => e.id === id ? scaleEntryGrams(e, ng) : e)); };
   const setK = (id: number, v: string) => { const nk = parseFloat(v); if (!(nk > 0)) return; setEd((es: Entry[]) => es.map((e: Entry) => e.id === id ? scaleEntryKcal(e, nk) : e)); };
   const rMatches = rq.trim() ? FOODS.map((f: Food) => ({ f, s: score(f, rq) })).filter((x: { f: Food; s: number }) => x.s > 0).sort((a: { f: Food; s: number }, b: { f: Food; s: number }) => b.s - a.s).slice(0, 8).map((x: { f: Food; s: number }) => x.f) : [];
+  const rtMatches = rtQ.trim() ? FOODS.map((f: Food) => ({ f, s: score(f, rtQ) })).filter((x: { f: Food; s: number }) => x.s > 0).sort((a: { f: Food; s: number }, b: { f: Food; s: number }) => b.s - a.s).slice(0, 8).map((x: { f: Food; s: number }) => x.f) : [];
+  const routineHint = (es: Entry[]) => { if (es.length > 1) return ` · ${es.length}样套餐`; if (es.length !== 1) return ""; const e = es[0]; const g = e.grams > 0 ? ` ${formatMacro(e.grams)}g` : ""; const m = (MEALS as readonly string[]).includes(e.meal) ? ` · ${e.meal}` : ""; return `${g}${m}`; };
+  const routineSlot = (es: Entry[]) => es.length === 1 && (MEALS as readonly string[]).includes(es[0].meal) ? es[0].meal : addMeal;
   const spTot = sp.reduce((a: number[], r: [string, string, string, number, number, number, number]) => [a[0] + r[3], a[1] + r[4], a[2] + r[5], a[3] + r[6]], [0, 0, 0, 0]);
 
   const tplEditor = (
@@ -1523,7 +1539,9 @@ export default function App() {
               <NI label="名称" value={edNew} onChange={(v: string) => setEdNew(v)} />
               <Btn label="重命名" onClick={renameTpl} /><span style={{ color: th.text.secondary, fontSize: 13 }}>正在编辑</span>
               <Btn label="删除" onClick={() => delTpl(edName)} />
+              {edItems.length > 1 && <Btn label="拆成各自常规" onClick={() => splitTemplate(edName)} />}
             </div>
+            <p className="ct-note">{edItems.length > 1 ? "这是一份套餐，点添加会一起记入所选餐次，每样仍是单独一行。想各自改数量或删除，点「拆成各自常规」。" : "搜到的食物会加进这一份。想一次选多种、每种单独成常规，用下方「+ 常规」分开保存。"}</p>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
               <Btn label={edName === tplDef.train ? "✓ 训练日默认" : "设为训练日默认"} variant={edName === tplDef.train ? "primary" : "quiet"} onClick={() => setTplDef((D: { train: string; rest: string }) => ({ ...D, train: D.train === edName ? "" : edName }))} />
               <Btn label={edName === tplDef.rest ? "✓ 休息日默认" : "设为休息日默认"} variant={edName === tplDef.rest ? "primary" : "quiet"} onClick={() => setTplDef((D: { train: string; rest: string }) => ({ ...D, rest: D.rest === edName ? "" : edName }))} />
@@ -1541,6 +1559,25 @@ export default function App() {
             {rMatches.length > 0 && <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>{rMatches.map((f: Food) => <Btn key={f.n} label={`+ ${f.n} ${f.g}${f.su || "g"}`} onClick={() => { const id = Date.now(); setEd((es: Entry[]) => [...es, { ...entryFromFood(f, parseFloat(rg) || f.g, edMeal), id }]); flash(`已加入 ${f.n}`); setRq(""); setRg(""); }} />)}</div>}
           </div>
   );
+  const routineBatch = rtBatch ? (
+    <div data-testid="routine-batch" style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8, padding: 10, border: `1px solid ${th.border.default}`, borderRadius: 12 }}>
+      <p className="ct-note">点选多种食物，确认一次。每种单独成为一条常规，之后可以各自改数量、餐次或删除。想合成一份，用「存成一份套餐」。</p>
+      <MealCapsules label="批量常规的默认餐次" value={rtMeal} onChange={setRtMeal} />
+      <NI label="搜索常规食物" value={rtQ} onChange={(v: string) => setRtQ(v)} placeholder="如 水煮鸡胸、鸡蛋" />
+      <NI label="这批克数（留空用默认份量）" type="number" value={rtG} onChange={(v: string) => setRtG(v)} placeholder="如 150" />
+      {rtMatches.length > 0 && <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>{rtMatches.map((f: Food) => { const g = rtG.trim() || String(f.g); const on = rtPicks.some((p: { f: Food; g: string; meal: string }) => p.f.n === f.n && p.g === g && p.meal === rtMeal); return <button type="button" key={f.n} className={`ct-pill${on ? " on" : ""}`} aria-pressed={on} onClick={() => toggleRt(f)}><span>{`${on ? "✓ " : ""}${f.n} ${g}${f.su || "g"}`}</span></button>; })}</div>}
+      {rtPicks.length > 0 && <div data-testid="routine-picks">{rtPicks.map((p: { key: string; f: Food; g: string; meal: string }) => <div key={p.key} className="ct-rpick">
+        <span>{p.f.n}</span>
+        <select aria-label={`${p.f.n} 餐次`} className="ct-mini" value={p.meal} onChange={(ev: ChangeEvent<HTMLSelectElement>) => setRtPicks((ps: { key: string; f: Food; g: string; meal: string }[]) => ps.map((x: { key: string; f: Food; g: string; meal: string }) => x.key === p.key ? { ...x, meal: ev.target.value } : x))}>{MEALS.map((m: string) => <option key={m} value={m}>{m}</option>)}</select>
+        <input className="ct-mini" aria-label={`${p.f.n} 克数`} inputMode="decimal" value={p.g} onChange={(ev: ChangeEvent<HTMLInputElement>) => setRtPicks((ps: { key: string; f: Food; g: string; meal: string }[]) => ps.map((x: { key: string; f: Food; g: string; meal: string }) => x.key === p.key ? { ...x, g: ev.target.value.replace(/[^0-9.]/g, "") } : x))} />
+        <button type="button" className="ct-act" aria-label={`移出 ${p.f.n}`} onClick={() => setRtPicks((ps: { key: string; f: Food; g: string; meal: string }[]) => ps.filter((x: { key: string; f: Food; g: string; meal: string }) => x.key !== p.key))}>✕</button>
+      </div>)}</div>}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        <Btn label={rtPicks.length ? `分开保存 ${rtPicks.length} 条` : "分开保存"} variant="primary" onClick={saveBatchSplit} />
+        <Btn label="存成一份套餐" onClick={saveBatchCombo} />
+      </div>
+    </div>
+  ) : null;
   const wl = (x: number) => x > 0 ? `+${x}ml` : `−${Math.abs(x)}ml`;
   const pen = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>;
   const chk = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>;
@@ -1650,7 +1687,7 @@ export default function App() {
             {myFoods.length > 0 && <div>
               <button type="button" data-testid="mine-toggle" aria-expanded={mineOpen} onClick={() => setMineOpen(!mineOpen)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", minHeight: 44, padding: 0, background: "none", border: "none", color: "#fff", fontSize: 15, fontWeight: 600, cursor: "pointer", textAlign: "left" }}><span>{`我的食物 (${myFoods.length})`}</span><span className="ct-chev" style={{ transform: mineOpen ? "rotate(90deg)" : "none" }}>›</span></button>
               {mineOpen && <div data-testid="mine-list" style={{ display: "flex", flexWrap: "wrap", gap: 8, maxHeight: "32vh", overflowY: "auto", marginTop: 8 }}>
-                {myFoods.map((f: Food) => <div key={f.n} className="ct-mine"><Btn label={`${bMode ? (bHas("f:" + f.n) ? "✓ " : "○ ") : ""}${f.n}${f.su ? ` ·每${f.su}` : " ·每100g"} · ${r0(f.k)}`} variant={bMode && bHas("f:" + f.n) ? "primary" : undefined} onClick={() => { if (bMode) { bTog({ key: "f:" + f.n, f, q: String(f.g) }); return; } const e = entryFromFood(f, f.g, meal); cloneTo([{ ...e, id: 0 }]); flash(`已加入 ${f.n}`); }} /><button type="button" className="ct-del" aria-label={`删除 ${f.n}`} onClick={() => removeMyFood(f)}>🗑</button></div>)}
+                {myFoods.map((f: Food) => <div key={f.n} className="ct-mine" data-protein={formatMacro(servingAmount(f, "p"))}><Btn label={`${bMode ? (bHas("f:" + f.n) ? "✓ " : "○ ") : ""}${myFoodLabel(f)}`} variant={bMode && bHas("f:" + f.n) ? "primary" : undefined} onClick={() => { if (bMode) { bTog({ key: "f:" + f.n, f, q: String(f.g) }); return; } const e = entryFromFood(f, f.g, meal); cloneTo([{ ...e, id: 0 }]); flash(`已加入 ${f.n}`); }} /><button type="button" className="ct-del" aria-label={`删除 ${f.n}`} onClick={() => removeMyFood(f)}>🗑</button></div>)}
               </div>}
             </div>}
             {recent.length > 0 && <div>
@@ -1710,12 +1747,13 @@ export default function App() {
                 <div className="ct-mixrow"><span>{it.n}</span><b>{formatQty(q)}</b>{spEdit ? <Fragment><button type="button" className="ct-act" aria-label={`编辑 ${it.n}`} onClick={() => askSupp(it)}>{pen}</button><button type="button" className="ct-act" aria-label={`删除 ${it.n}`} onClick={() => delSupp(it)}>🗑</button></Fragment> : <button type="button" className={`ct-act${on ? " on" : ""}`} aria-pressed={on} aria-label={on ? `取消 ${it.n}` : `记录 ${it.n}`} onClick={() => togSupp(it.n, q)}>{on ? chk : "+"}</button>}<button type="button" className="ct-act" aria-expanded={open} aria-label={open ? `收起 ${it.n}` : `展开 ${it.n}`} onClick={() => setRowOpen(open ? "" : id)}>›</button></div>
                 {open && <QtyPicker label={it.n} value={q} onChange={(n: number) => { if (on) setSuppAmount(it, n); else setPickQty((M) => ({ ...M, [id]: n })); }} />}
               </div>; })}
-              {names.map((n: string) => { const es = Array.isArray(tpls[n]) ? tpls[n] : []; const qn = pickQty["t:" + n] ?? 1; const id = "t:" + n; const open = rowOpen === id; return <div key={id} data-tpl={n} onPointerDown={(ev) => { if ((ev.target as HTMLElement).closest("button")) return; arm(id); }} onPointerUp={disarm} onPointerCancel={disarm} onContextMenu={(ev) => ev.preventDefault()}>
-                <div className="ct-mixrow"><span>{`${n}${n === tplDef.train ? " 🏋" : ""}${n === tplDef.rest ? " 🛋" : ""}`}</span><b>{formatQty(qn)}</b>{spEdit ? <Fragment><button type="button" className="ct-act" aria-label={`编辑 ${n}`} onClick={() => { setRtEdit(true); setEdName(n); setEdNew(n); }}>{pen}</button><button type="button" className="ct-act" aria-label={`删除 ${n}`} onClick={() => delTpl(n)}>🗑</button></Fragment> : <button type="button" className="ct-act" aria-label={`添加 ${n}`} onClick={() => placeRoutine(n, es, qn, addMeal)}>+</button>}<button type="button" className="ct-act" aria-expanded={open} aria-label={open ? `收起 ${n}` : `展开 ${n}`} onClick={() => setRowOpen(open ? "" : id)}>›</button></div>
-                {open && <Fragment><QtyPicker label={n} value={qn} onChange={(v: number) => setPickQty((M) => ({ ...M, [id]: v }))} /><MealCapsules label={`${n} 添加到`} value={addMeal} onChange={(m: string) => { placeRoutine(n, es, qn, m); setRowOpen(""); }} /></Fragment>}
+              {names.map((n: string) => { const es = Array.isArray(tpls[n]) ? tpls[n] : []; const qn = pickQty["t:" + n] ?? 1; const id = "t:" + n; const open = rowOpen === id; const slot = routineSlot(es); return <div key={id} data-tpl={n} onPointerDown={(ev) => { if ((ev.target as HTMLElement).closest("button,select,input")) return; arm(id); }} onPointerUp={disarm} onPointerCancel={disarm} onContextMenu={(ev) => ev.preventDefault()}>
+                <div className="ct-mixrow"><span>{`${n}${routineHint(es)}${n === tplDef.train ? " 🏋" : ""}${n === tplDef.rest ? " 🛋" : ""}`}</span><b>{formatQty(qn)}</b>{spEdit ? <Fragment><button type="button" className="ct-act" aria-label={`编辑 ${n}`} onClick={() => { setRtEdit(true); setEdName(n); setEdNew(n); }}>{pen}</button><button type="button" className="ct-act" aria-label={`删除 ${n}`} onClick={() => delTpl(n)}>🗑</button></Fragment> : <button type="button" className="ct-act" aria-label={`添加 ${n}`} onClick={() => placeRoutine(n, es, qn, slot)}>+</button>}<button type="button" className="ct-act" aria-expanded={open} aria-label={open ? `收起 ${n}` : `展开 ${n}`} onClick={() => setRowOpen(open ? "" : id)}>›</button></div>
+                {open && <Fragment><QtyPicker label={n} value={qn} onChange={(v: number) => setPickQty((M) => ({ ...M, [id]: v }))} /><MealCapsules label={`${n} 添加到`} value={slot} onChange={(m: string) => { placeRoutine(n, es, qn, m); setRowOpen(""); }} /></Fragment>}
                 {spEdit && edName === n && tplEditor}
               </div>; })}
-              {spEdit && <div className="ct-mixadd"><button type="button" className="ct-pill ct-add" onClick={() => askSupp()}><span>+ 补剂</span></button><button type="button" className="ct-pill ct-add" onClick={() => askNew([])}><span>+ 常规</span></button><button type="button" className="ct-pill ct-add" onClick={() => { if (!entries.length) { flash("今天还没有记录"); return; } askNew(entries); }}><span>把今天存为常规</span></button></div>}
+              {spEdit && <div className="ct-mixadd"><button type="button" className="ct-pill ct-add" onClick={() => askSupp()}><span>+ 补剂</span></button><button type="button" className={`ct-pill ct-add${rtBatch ? " on" : ""}`} aria-expanded={rtBatch} onClick={() => { setRtBatch((v: boolean) => !v); setRtMeal(edMeal); }}><span>{rtBatch ? "收起批量" : "+ 常规"}</span></button><button type="button" className="ct-pill ct-add" onClick={saveTodaySplit}><span>今天分开存</span></button><button type="button" className="ct-pill ct-add" onClick={() => { if (!entries.length) { flash("今天还没有记录"); return; } askNew(entries); }}><span>今天存成套餐</span></button></div>}
+              {spEdit && routineBatch}
             </div>}
           </div>; })()}
         </div>
@@ -2017,12 +2055,14 @@ select.ct-mini{width:88px}
 .ct-wbar{height:8px;border-radius:4px;background:rgba(212,55,108,.18);overflow:hidden}.ct-wbar>div{height:100%;border-radius:4px;background:linear-gradient(90deg,#d4376c,#e3b34c);transition:width .4s}
 .ct-g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .ct-pill{display:flex;align-items:center;justify-content:center;gap:4px;height:40px;min-width:0;box-sizing:border-box;padding:0 10px;border-radius:20px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#eee;font-size:14px;cursor:pointer;-webkit-tap-highlight-color:transparent;font-variant-numeric:tabular-nums}.ct-pill:active{background:rgba(255,255,255,.12)}
+.ct-pill.on{background:#d4376c;border-color:#d4376c;color:#fff;font-weight:700}
 .ct-pill span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ct-chip.on{background:#e3b34c;border-color:#e3b34c;color:#1a1008;font-weight:600}
 .ct-add{border-style:dashed;color:#8e8e93}
 .ct-ed{padding:0 4px 0 0;justify-content:space-between;cursor:default;gap:2px}.ct-edl{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:2px;height:100%;padding:0 0 0 8px;border:none;background:none;color:#eee;font-size:12px;cursor:pointer}.ct-edl span{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.ct-edl svg{flex:none;color:#8e8e93}
 .ct-del{flex:none;width:22px;height:22px;border-radius:11px;border:none;background:rgba(255,69,58,.16);font-size:11px;cursor:pointer;padding:0;line-height:1}
-.ct-mine{display:inline-flex;align-items:center;gap:2px;max-width:100%}
+.ct-mine{display:flex;align-items:center;gap:6px;width:100%;max-width:100%;min-width:0}
+.ct-mine>button:first-child{flex:1 1 auto;min-width:0;text-align:left;line-height:1.35;padding-top:8px;padding-bottom:8px}
 .ct-seg{position:sticky;top:env(safe-area-inset-top);z-index:30;background:#10080d;padding:6px 0}.ct-seg>div{width:100%;align-self:stretch!important;box-sizing:border-box;display:grid!important;grid-template-columns:repeat(3,1fr)}
 .ct-gear{display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border-radius:18px;border:.5px solid rgba(255,255,255,.14);background:rgba(255,255,255,.08);color:rgba(235,235,245,.6);cursor:pointer;transition:background .15s,color .15s;-webkit-tap-highlight-color:transparent}.ct-gear:active{background:rgba(255,255,255,.16);color:rgba(235,235,245,.85)}
 .ct-more summary{min-height:44px;display:flex;align-items:center;color:#9a9a9a;cursor:pointer}
@@ -2073,6 +2113,8 @@ select.ct-mini{width:88px}
 .ct-qchips button{min-width:32px;height:28px;padding:0 6px;border-radius:14px;border:1px solid rgba(255,255,255,.14);background:transparent;color:#d1d1d6;font-size:12px}
 .ct-qchips button.on{background:#e3b34c;color:#1a1008;border-color:#e3b34c;font-weight:700}
 .ct-rthd{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:36px;margin-top:8px;padding:6px 0 0;background:none;border:none;border-top:1px solid rgba(255,255,255,.08);color:#fff;font-size:14px;font-weight:700;cursor:pointer;text-align:left}
+.ct-rpick{display:grid;grid-template-columns:minmax(0,1fr) 88px 76px 32px;gap:6px;align-items:center;min-height:40px;padding:4px 0;border-top:1px solid rgba(255,255,255,.06)}
+.ct-rpick>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#fff;font-size:14px;font-weight:650}
 .ct-mixrow{display:flex;align-items:center;gap:8px;min-height:36px;padding:2px 0;border-top:1px solid rgba(255,255,255,.06)}
 .ct-mixrow>span{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#fff;font-size:14px;font-weight:650}
 .ct-mixrow>b{flex:none;min-width:28px;text-align:center;color:#d1d1d6;font-variant-numeric:tabular-nums}
