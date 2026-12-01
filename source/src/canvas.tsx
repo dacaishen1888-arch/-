@@ -7,19 +7,19 @@ const dark = true;
 const ts = (s: string) => ({ fontSize: s, lineHeight: "1.4", letterSpacing: "0" });
 const theme = {
   kind: dark ? "dark" : "light",
-  bg: dark ? { base: "#0b0b0b", subtle: "#161616", elevated: "#121212" } : { base: "#ffffff", subtle: "#f6f7f9", elevated: "#ffffff" },
+  bg: dark ? { base: "#140c10", subtle: "#1c1218", elevated: "#24161c" } : { base: "#ffffff", subtle: "#f6f7f9", elevated: "#ffffff" },
   text: dark
-    ? { primary: "#f2f3f5", secondary: "#b4b7bd", tertiary: "#8a8e96", onColor: "#fff", onPrimary: "#111", accent: "#5aa2ff", success: "#3ccf7a", warning: "#f0a33a", danger: "#ff6b6b", accentDeep: "#5aa2ff", successDeep: "#3ccf7a", warningDeep: "#f0a33a", dangerDeep: "#ff6b6b" }
+    ? { primary: "#f7f1ea", secondary: "#d2c4bc", tertiary: "#a89496", onColor: "#fff", onPrimary: "#fff", accent: "#e3b34c", success: "#3dcc7a", warning: "#e3b34c", danger: "#ff5c6a", accentDeep: "#d4376c", successDeep: "#3dcc7a", warningDeep: "#e3b34c", dangerDeep: "#ff5c6a" }
     : { primary: "#15171a", secondary: "#4b5058", tertiary: "#80858d", onColor: "#fff", onPrimary: "#fff", accent: "#1d6fe0", success: "#1a8f4c", warning: "#b86e00", danger: "#d93636", accentDeep: "#1d6fe0", successDeep: "#1a8f4c", warningDeep: "#b86e00", dangerDeep: "#d93636" },
   fill: dark
-    ? { primary: "#f2f3f5", primaryHover: "#ddd", secondary: "#1f1f1f", secondaryHover: "#2a2a2a", hover: "#1c1c1c", pressed: "#2e3035", accent: "#5aa2ff", controlChecked: "#5aa2ff", accentSubtle: "#1d2a3d", successSubtle: "#16301f", warningSubtle: "#3a2a12", dangerSubtle: "#3a1a1a" }
+    ? { primary: "#c42a62", primaryHover: "#a82254", secondary: "#2a1a22", secondaryHover: "#3a2430", hover: "#2a1a22", pressed: "#4a2836", accent: "#e3b34c", controlChecked: "#d4376c", accentSubtle: "#3a1828", successSubtle: "#14301f", warningSubtle: "#3a2c12", dangerSubtle: "#3a161c" }
     : { primary: "#15171a", primaryHover: "#333", secondary: "#eceef1", secondaryHover: "#e2e4e8", hover: "#f2f3f5", pressed: "#e6e8eb", accent: "#1d6fe0", controlChecked: "#1d6fe0", accentSubtle: "#e8f1fd", successSubtle: "#e6f6ec", warningSubtle: "#fdf2e1", dangerSubtle: "#fde9e9" },
-  border: dark ? { subtle: "#24262a", weak: "#2c2e33", default: "#34373c", strong: "#4a4e55", focus: "#5aa2ff" } : { subtle: "#eef0f2", weak: "#e6e8eb", default: "#dcdfe3", strong: "#b9bec5", focus: "#1d6fe0" },
+  border: dark ? { subtle: "#3a2830", weak: "#4a3038", default: "#5c3c48", strong: "#7a5060", focus: "#e3b34c" } : { subtle: "#eef0f2", weak: "#e6e8eb", default: "#dcdfe3", strong: "#b9bec5", focus: "#1d6fe0" },
   font: { family: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Helvetica Neue", sans-serif', mono: "ui-monospace, Menlo, monospace", heading1: ts("26px"), heading2: ts("19px"), heading3: ts("16px"), body1: ts("16px"), subtext: ts("14px"), table: ts("14px"), metric: ts("24px"), body2: ts("15px"), label: ts("13px"), caption: ts("12px"), code: ts("13px") },
   weight: { regular: 400, medium: 500, semibold: 600 },
   radius: { sm: 4, md: 8, lg: 12, xl: 16, full: 9999 },
   motion: { hover: "120ms", easing: "ease" },
-  dataviz: { categorical: ["#2f7cf6", "#f2b01e", "#1fb5c9"], other: "#9aa0a8", negative: "#e5484d", singleSeriesRest: "#a9c6f7", areaAlpha: "33", bandAlpha: "22", blueTint: "#e8f1fd", blue5: "#2f7cf6", sequential: [], diverging: [] },
+  dataviz: { categorical: ["#d4376c", "#e3b34c", "#e7b0e4"], other: "#a89496", negative: "#ff5c6a", singleSeriesRest: "#e7b0e4", areaAlpha: "33", bandAlpha: "22", blueTint: "#3a1828", blue5: "#d4376c", sequential: [], diverging: [] },
 };
 export function useGrokTheme() { return theme; }
 const T = theme;
@@ -75,7 +75,7 @@ export function Segmented<V extends string>({ options, value, onChange }: { opti
   return (
     <div style={{ display: "flex", flexWrap: "wrap", gap: 4, background: T.fill.secondary, padding: 4, borderRadius: 12, alignSelf: "flex-start" }}>
       {options.map((o) => { const v = typeof o === "string" ? o : o.value; const l = typeof o === "string" ? o : o.label; const on = v === value;
-        return <button key={v} type="button" onClick={() => onChange(v)} style={{ minHeight: 40, padding: "0 16px", border: "none", borderRadius: 9, background: on ? T.bg.base : "transparent", color: on ? T.text.primary : T.text.secondary, fontWeight: on ? 600 : 400, fontSize: 15, cursor: "pointer" }}>{l}</button>; })}
+        return <button key={v} type="button" onClick={() => onChange(v)} style={{ minHeight: 40, padding: "0 16px", border: "none", borderRadius: 9, background: on ? "#d4376c" : "transparent", color: on ? "#fff" : T.text.secondary, fontWeight: on ? 600 : 400, fontSize: 15, cursor: "pointer" }}>{l}</button>; })}
     </div>
   );
 }
@@ -150,7 +150,7 @@ export function WeekBars({ days }: { days: { label: string; sub: string; kcal: n
   const y = (v: number) => pt + (H - pb - pt) * (1 - v / max);
   const slot = (W - pl - pr) / Math.max(1, days.length);
   const ticks = [0, max / 2, max];
-  const fill = (s: string) => s === "超出" ? "#ff453a" : "#ff9f0a";
+  const fill = (s: string) => s === "超出" ? "#ff5c6a" : "#e3b34c";
   const cxOf = (i: number) => pl + i * slot + slot / 2;
   const goals = [...new Set(days.map((d) => Math.round(d.target)))].sort((a, b) => y(a) - y(b));
   let prevLabel = -999;
@@ -161,15 +161,15 @@ export function WeekBars({ days }: { days: { label: string; sub: string; kcal: n
     return { v, yy };
   });
   return (
-    <div style={{ ...card, background: "#141416", padding: 12 }}>
+    <div style={{ ...card, background: "#1c1218", padding: 12 }}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, fontSize: 11, color: T.text.secondary, marginBottom: 6 }}>
-        <span><i style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: "#ff9f0a", marginRight: 6 }} />未超标</span>
-        <span><i style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: "#ff453a", marginRight: 6 }} />超出</span>
-        <span><i style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: "#3a3a3c", marginRight: 6 }} />未记录</span>
+        <span><i style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: "#e3b34c", marginRight: 6 }} />未超标</span>
+        <span><i style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: "#ff5c6a", marginRight: 6 }} />超出</span>
+        <span><i style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: "#4a3040", marginRight: 6 }} />未记录</span>
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="近7天每日热量。白线是当天热量目标，训练日和休息日各自不同">
-        {ticks.map((v, i) => <g key={i}><line x1={pl} x2={W - pr} y1={y(v)} y2={y(v)} stroke="#2c2c2e" /><text x={pl - 4} y={y(v) + 3} fontSize="10" textAnchor="end" fill="#8e8e93">{Math.round(v)}</text></g>)}
-        {days.length > 0 && <path d={days.map((d, i) => { const cx = cxOf(i); const yy = y(d.target); const half = slot * 0.42; if (i === 0) return `M ${cx - half} ${yy} H ${cx + half}`; const prev = y(days[i - 1].target); const mid = pl + (i - 0.5) * slot + slot / 2; return `M ${mid} ${prev} V ${yy} H ${cx + half}`; }).join(" ")} fill="none" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" />}
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="近7天每日热量。白线是当天热量目标，训练日、有氧日和休息日各自不同">
+        {ticks.map((v, i) => <g key={i}><line x1={pl} x2={W - pr} y1={y(v)} y2={y(v)} stroke="#3a2830" /><text x={pl - 4} y={y(v) + 3} fontSize="10" textAnchor="end" fill="#a89496">{Math.round(v)}</text></g>)}
+        {days.length > 0 && <path d={days.map((d, i) => { const cx = cxOf(i); const yy = y(d.target); const half = slot * 0.42; if (i === 0) return `M ${cx - half} ${yy} H ${cx + half}`; const prev = y(days[i - 1].target); const mid = pl + (i - 0.5) * slot + slot / 2; return `M ${mid} ${prev} V ${yy} H ${cx + half}`; }).join(" ")} fill="none" stroke="#f6e7c1" strokeWidth="1.6" strokeLinejoin="round" />}
         {goalLabels.map(({ v, yy }) => <g key={`goal-${v}`}><rect x={W - pr + 4} y={yy - 7} width={pr - 8} height={14} rx="3" fill="rgba(10,10,12,0.88)" /><text x={W - 6} y={yy + 3} fontSize="9" textAnchor="end" fill="#fff">{`目标 ${v}`}</text></g>)}
         {days.map((d, i) => {
           const x = pl + i * slot + slot * 0.18;
@@ -177,10 +177,10 @@ export function WeekBars({ days }: { days: { label: string; sub: string; kcal: n
           if (d.status === "未记录" || d.kcal == null) {
             return <g key={i}><text x={x + bw / 2} y={y(0) - 8} fontSize="9" textAnchor="middle" fill="#8e8e93">未记录</text><text x={x + bw / 2} y={H - 18} fontSize="10" textAnchor="middle" fill="#8e8e93">{d.label}</text><text x={x + bw / 2} y={H - 6} fontSize="9" textAnchor="middle" fill="#636366">{d.sub}</text></g>;
           }
-          return <g key={i}><rect x={x} y={y(d.kcal)} width={bw} height={Math.max(0, y(0) - y(d.kcal))} rx="4" fill={fill(d.status)} /><text x={x + bw / 2} y={Math.max(14, y(Math.max(d.kcal, d.target)) - 4)} fontSize="10" textAnchor="middle" fill="#fff">{d.kcal}</text><text x={x + bw / 2} y={H - 18} fontSize="10" textAnchor="middle" fill="#d1d1d6">{d.label}</text><text x={x + bw / 2} y={H - 6} fontSize="9" textAnchor="middle" fill="#8e8e93">{d.sub}</text></g>;
+          return <g key={i}><rect x={x} y={y(d.kcal)} width={bw} height={Math.max(0, y(0) - y(d.kcal))} rx="4" fill={fill(d.status)} /><text x={x + bw / 2} y={Math.max(14, y(Math.max(d.kcal, d.target)) - 4)} fontSize="10" textAnchor="middle" fill="#fff">{d.kcal}</text><text x={x + bw / 2} y={H - 18} fontSize="10" textAnchor="middle" fill="#f7f1ea">{d.label}</text><text x={x + bw / 2} y={H - 6} fontSize="9" textAnchor="middle" fill="#cbb6c0">{d.sub}</text></g>;
         })}
       </svg>
-      <p style={{ margin: "6px 0 0", fontSize: 11, lineHeight: 1.4, color: "#8e8e93" }}>右侧标签是当天热量目标，每种只标一次。训练日和休息日不同，白线会阶梯变化。</p>
+      <p style={{ margin: "6px 0 0", fontSize: 11, lineHeight: 1.4, color: "#cbb6c0" }}>右侧标签是当天热量目标，每种只标一次。训练日、有氧日和休息日不同，浅色线会阶梯变化。</p>
     </div>
   );
 }

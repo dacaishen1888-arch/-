@@ -5,9 +5,12 @@ export type Profile = {
   bmr?: string;
   tk?: string; tp?: string; tc?: string; tf?: string;
   rk?: string; rp?: string; rc?: string; rf?: string;
+  mk?: string; mc?: string; mf?: string;
   pLo?: string; pHi?: string;
   tcLo?: string; tcHi?: string; rcLo?: string; rcHi?: string;
+  mcLo?: string; mcHi?: string;
 };
+export type DayKind = "train" | "cardio" | "rest";
 export const PROFILE_DEFAULT: Profile = { h: "170", w: "80.1", age: "34", bf: "17.7", bmr: "1795", act: "1.6", def: "18" };
 export type Body = { date: string; w: number; waist: number };
 export type Macros = { k: number; p: number; c: number; f: number };
@@ -54,9 +57,38 @@ export function weekday(iso: string): number {
   return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay();
 }
 
-export function isTrain(iso: string): boolean {
+export function dayKindOf(iso: string): DayKind {
   const w = weekday(iso);
-  return w >= 1 && w <= 5;
+  if (w === 6) return "cardio";
+  if (w === 0) return "rest";
+  return "train";
+}
+
+export function isTrain(iso: string): boolean {
+  return dayKindOf(iso) === "train";
+}
+
+export function asDayKind(trainOrKind: boolean | DayKind): DayKind {
+  if (trainOrKind === "train" || trainOrKind === "cardio" || trainOrKind === "rest") return trainOrKind;
+  return trainOrKind ? "train" : "rest";
+}
+
+export function resolveDayKind(iso: string, overrides?: Record<string, string | undefined> | null): DayKind {
+  const raw = overrides?.[iso];
+  if (raw === "train" || raw === "cardio" || raw === "rest") return raw;
+  return dayKindOf(iso);
+}
+
+export function dayKindLabel(kind: DayKind): string {
+  if (kind === "train") return "训练日·高碳";
+  if (kind === "cardio") return "有氧日·中碳";
+  return "休息日·低碳";
+}
+
+export function dayKindShort(kind: DayKind): string {
+  if (kind === "train") return "训练";
+  if (kind === "cardio") return "有氧";
+  return "休息";
 }
 
 export function lastNDays(end: string, n = 7): string[] {
@@ -87,24 +119,42 @@ export function bmrOf(pr: Profile): { bmr: number; source: "measured" | "katch" 
   return { bmr: 10 * w + 6.25 * h - 5 * a + 5, source: "mifflin", lbm };
 }
 
-export function calcTargets(pr: Profile, train: boolean) {
+function activityMult(kind: DayKind, base: number): number {
+  if (kind === "train") return base;
+  if (kind === "cardio") return Math.max(1.3, base - 0.15);
+  return Math.max(1.2, base - 0.3);
+}
+
+function fieldSet(v: string | undefined): boolean {
+  return v != null && String(v).trim() !== "";
+}
+
+export function calcTargets(pr: Profile, trainOrKind: boolean | DayKind = true) {
+  const kind = asDayKind(trainOrKind);
   const w = parseFloat(pr.w) || 80.1;
   const { bmr, source, lbm } = bmrOf(pr);
   const base = parseFloat(pr.act) || 1.55;
-  const mult = train ? base : Math.max(1.2, base - 0.3);
+  const mult = activityMult(kind, base);
   let pMin = opt(pr.pLo, 160);
   let pMax = opt(pr.pHi, 175);
   if (pMax < pMin) { const swap = pMin; pMin = pMax; pMax = swap; }
   const pRef = 174;
-  const c0 = r0(w * (train ? 3 : 1.5));
-  const f0 = r0(w * (train ? 0.637 : 0.762));
-  let cMin = opt(train ? pr.tcLo : pr.rcLo, train ? 220 : 100);
-  let cMax = opt(train ? pr.tcHi : pr.rcHi, train ? 240 : 120);
+  const c0 = r0(w * (kind === "train" ? 3 : kind === "cardio" ? 2 : 1.5));
+  const f0 = r0(w * (kind === "train" ? 0.637 : 0.762));
+  const cLo = kind === "train" ? pr.tcLo : kind === "cardio" ? pr.mcLo : pr.rcLo;
+  const cHi = kind === "train" ? pr.tcHi : kind === "cardio" ? pr.mcHi : pr.rcHi;
+  const cPick = kind === "train" ? pr.tc : kind === "cardio" ? pr.mc : pr.rc;
+  const fPick = kind === "train" ? pr.tf : kind === "cardio" ? pr.mf : pr.rf;
+  const kPick = kind === "train" ? pr.tk : kind === "cardio" ? pr.mk : pr.rk;
+  let cMin = opt(cLo, kind === "train" ? 220 : kind === "cardio" ? 140 : 100);
+  let cMax = opt(cHi, kind === "train" ? 240 : kind === "cardio" ? 160 : 120);
   if (cMax < cMin) { const swap = cMin; cMin = cMax; cMax = swap; }
-  const cRef = opt(train ? pr.tc : pr.rc, c0);
-  const f = opt(train ? pr.tf : pr.rf, f0);
-  const kcal = opt(train ? pr.tk : pr.rk, r0(pRef * 4 + cRef * 4 + f * 9));
-  return { bmr: r0(bmr), bmrSource: source, lbm: Math.round(lbm * 10) / 10, tdee: r0(bmr * mult), kcal, p: pMin, pMin, pMax, pRef, c: cMin, cMin, cMax, cRef, f };
+  const cRef = opt(cPick, kind === "cardio" ? 160 : c0);
+  const f = opt(fPick, kind === "cardio" ? 58 : f0);
+  const formula = r0(pRef * 4 + cRef * 4 + f * 9);
+  const kcalDefault = kind === "cardio" && !fieldSet(cPick) && !fieldSet(fPick) ? 1880 : formula;
+  const kcal = opt(kPick, kcalDefault);
+  return { bmr: r0(bmr), bmrSource: source, lbm: Math.round(lbm * 10) / 10, tdee: r0(bmr * mult), kcal, p: pMin, pMin, pMax, pRef, c: cMin, cMin, cMax, cRef, f, kind };
 }
 
 function storedNum(raw: string | undefined): number | null {
@@ -161,9 +211,8 @@ export function migrateWheySupplement<T extends { n: string; dose?: string; k: n
 export function weeklyDeficit(pr: Profile): number {
   const b = bmrOf(pr).bmr;
   const act = parseFloat(pr.act) || 1.55;
-  const tdeeT = b * act, tdeeR = b * Math.max(1.2, act - 0.3);
-  const inn = calcTargets(pr, true).kcal * 5 + calcTargets(pr, false).kcal * 2;
-  const out = tdeeT * 5 + tdeeR * 2;
+  const out = b * (activityMult("train", act) * 5 + activityMult("cardio", act) + activityMult("rest", act));
+  const inn = calcTargets(pr, "train").kcal * 5 + calcTargets(pr, "cardio").kcal + calcTargets(pr, "rest").kcal;
   return r0((out - inn) / 7);
 }
 
@@ -240,11 +289,13 @@ export function holdPress(state: HoldState, event: HoldEvent): HoldState {
   return state;
 }
 
-export function carbWhy(tg: TodayTargets & { tdee: number }, train: boolean): string[] {
+export function carbWhy(tg: TodayTargets & { tdee: number }, trainOrKind: boolean | DayKind): string[] {
   const sum = r0(tg.pRef * 4 + tg.cRef * 4 + tg.f * 9);
-  const kind = train ? "训练日" : "休息日";
+  const mode = asDayKind(trainOrKind);
+  const kind = mode === "train" ? "训练日" : mode === "cardio" ? "有氧日" : "休息日";
   const gap = r0(tg.tdee - tg.kcal);
-  const range = `蛋白每天 ${proteinBand(tg.pMin, tg.pMax)}g，到 ${tg.pMin}g 就算吃够。碳水 ${proteinBand(tg.cMin, tg.cMax)}g，到 ${tg.cMin}g 就算吃够，超过 ${tg.cMax}g 只轻轻提示。`;
+  const stretch = tg.pMin === 160 && tg.pMax >= 175 ? "170g 只是尽量靠近的加码，圆环到 160g 就是 100%。" : "";
+  const range = `蛋白每天 ${proteinBand(tg.pMin, tg.pMax)}g，到 ${tg.pMin}g 就算吃够。${stretch}碳水 ${proteinBand(tg.cMin, tg.cMax)}g，到 ${tg.cMin}g 就算吃够，超过 ${tg.cMax}g 只轻轻提示。`;
   const budget = sum === tg.kcal
     ? `热量已经算好：${kind} 蛋白${tg.pRef}g×4 + 碳水${tg.cRef}g×4 + 脂肪${tg.f}g×9 = ${sum} kcal。${range}脂肪守住，热量刚好在线。`
     : `热量已经算好：${kind} 蛋白${tg.pRef}g×4 + 碳水${tg.cRef}g×4 + 脂肪${tg.f}g×9 = ${sum} kcal，当天热量目标 ${tg.kcal} kcal。${range}`;
@@ -419,6 +470,7 @@ export type DayStat = Macros & {
   date: string;
   entries: number;
   train: boolean;
+  kind: DayKind;
   targetK: number;
   targetP: number;
   targetPMin: number;
@@ -457,6 +509,7 @@ export type WindowStats = {
   trainCarbReached: number;
   trainLogged: number;
   trainAvg: GroupAvg;
+  cardioAvg: GroupAvg;
   restAvg: GroupAvg;
   avgDeficit: number;
 };
@@ -483,12 +536,13 @@ function groupAvg(rows: readonly DayStat[]): GroupAvg {
   return { days: rows.length, k: avgOf(rows, "k"), p: avgOf(rows, "p"), c: avgOf(rows, "c"), f: avgOf(rows, "f"), targetK: avgOf(rows, "targetK"), targetP: avgOf(rows, "targetP"), targetPMax: avgOf(rows, "targetPMax"), targetC: avgOf(rows, "targetC"), targetCMax: avgOf(rows, "targetCMax"), targetF: avgOf(rows, "targetF"), adherence };
 }
 
-export function analyzeDates(log: Record<string, readonly Entry[] | undefined>, dates: readonly string[], profile: Profile, saved?: Record<string, Partial<SavedDayTarget> | undefined>): WindowStats {
+export function analyzeDates(log: Record<string, readonly Entry[] | undefined>, dates: readonly string[], profile: Profile, saved?: Record<string, Partial<SavedDayTarget> | undefined>, kinds?: Record<string, string | undefined> | null): WindowStats {
   const days: DayStat[] = dates.map((date) => {
     const es = log[date] || [];
     const s = sumEntries(es);
-    const train = isTrain(date);
-    const recalc = calcTargets(profile, train);
+    const kind = resolveDayKind(date, kinds);
+    const train = kind === "train";
+    const recalc = calcTargets(profile, kind);
     const keep = savedDayTarget(saved?.[date]);
     const targetK = keep ? keep.kcal : recalc.kcal;
     const targetPMin = keep ? keep.p : recalc.pMin;
@@ -501,11 +555,12 @@ export function analyzeDates(log: Record<string, readonly Entry[] | undefined>, 
     const entries = es.length;
     const status = heatStatus(s.k, targetK, entries);
     const adherence = entries > 0 && targetK > 0 ? Math.round(s.k / targetK * 100) : 0;
-    return { date, ...s, entries, train, targetK, targetP, targetPMin, targetPMax, targetC, targetCMin, targetCMax, targetF, targetSource: keep ? "saved" : "recalculated", tdee: recalc.tdee, status, shownK: Math.round(s.k), gap: Math.round(Math.abs(targetK - s.k)), adherence };
+    return { date, ...s, entries, train, kind, targetK, targetP, targetPMin, targetPMax, targetC, targetCMin, targetCMax, targetF, targetSource: keep ? "saved" : "recalculated", tdee: recalc.tdee, status, shownK: Math.round(s.k), gap: Math.round(Math.abs(targetK - s.k)), adherence };
   });
   const logged = days.filter((d) => d.entries > 0);
-  const trainLogged = logged.filter((d) => d.train);
-  const restLogged = logged.filter((d) => !d.train);
+  const trainLogged = logged.filter((d) => d.kind === "train");
+  const cardioLogged = logged.filter((d) => d.kind === "cardio");
+  const restLogged = logged.filter((d) => d.kind === "rest");
   return {
     days,
     logged,
@@ -526,18 +581,20 @@ export function analyzeDates(log: Record<string, readonly Entry[] | undefined>, 
     trainCarbReached: trainLogged.filter((d) => d.c >= d.targetC).length,
     trainLogged: trainLogged.length,
     trainAvg: groupAvg(trainLogged),
+    cardioAvg: groupAvg(cardioLogged),
     restAvg: groupAvg(restLogged),
     avgDeficit: avgOf(logged.map((d) => ({ ...d, k: d.tdee - d.k })), "k"),
   };
 }
 
-export function analyzeWindow(log: Record<string, readonly Entry[] | undefined>, end: string, profile: Profile, saved?: Record<string, Partial<SavedDayTarget> | undefined>): WindowStats {
-  return analyzeDates(log, lastNDays(end, 7), profile, saved);
+export function analyzeWindow(log: Record<string, readonly Entry[] | undefined>, end: string, profile: Profile, saved?: Record<string, Partial<SavedDayTarget> | undefined>, kinds?: Record<string, string | undefined> | null): WindowStats {
+  return analyzeDates(log, lastNDays(end, 7), profile, saved, kinds);
 }
 
 export type WeekDayBalance = {
   date: string;
   train: boolean;
+  kind: DayKind;
   logged: boolean;
   p: number;
   c: number;
@@ -606,7 +663,7 @@ export function weekBalance(w: WindowStats, today?: string): WeekBalance {
     const logged = d.entries > 0;
     const future = Boolean(today && d.date > today);
     return {
-      date: d.date, train: d.train, logged, future, p: d.p, c: d.c, f: d.f, k: d.k,
+      date: d.date, train: d.train, kind: d.kind, logged, future, p: d.p, c: d.c, f: d.f, k: d.k,
       pMin: d.targetPMin, pMax: d.targetPMax, cMin: d.targetCMin, cMax: d.targetCMax, targetF: d.targetF, targetK: d.targetK,
       carbGap: logged && !future ? d.c - d.targetCMin : 0,
       fatGap: logged && !future ? d.f - d.targetF : 0,

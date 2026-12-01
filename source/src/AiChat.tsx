@@ -4,7 +4,7 @@ import { COMMON_FOODS, SHORTCUTS, hitFromShortcut, looksLikeLabel, offToFood, pe
 import { MEALS, type Food } from "./logic";
 import { LABEL_SYS, addLocalHit, buildChatMessages, callAiRaw, entriesFromPending, fallbackTurn, loadAi, looksLikeApiKey, newPendingId, pendingFromHit, pendingToFood, per100, resolveTurn, scalePending, upsertPending, withBase, type PendingFood } from "./aiChat";
 
-const MEAL_C: Record<string, string> = { "早餐": "#ff9f0a", "训练后": "#30d158", "午餐": "#0a84ff", "晚餐": "#bf5af2", "加餐": "#ff375f" };
+const MEAL_C: Record<string, string> = { "早餐": "#f0c85a", "训练后": "#ff7aa2", "午餐": "#e2b6f2", "晚餐": "#d08ae0", "加餐": "#ffb086" };
 
 type Msg = { id: string; role: "user" | "assistant"; text: string };
 type BarFood = { n: string; k: number; p: number; c: number; f: number; g: number; u: string; t?: string; mine?: boolean };
@@ -262,10 +262,10 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
 
   const totals = entriesFromPending(pending, meal);
   const kcal = Math.round(totals.reduce((a, e) => a + e.k, 0));
-  const lab: CSSProperties = { minHeight: 44, display: "inline-flex", alignItems: "center", padding: "0 14px", borderRadius: 10, border: "1px solid #34373c", color: "#f2f3f5", fontSize: 15, cursor: "pointer" };
+  const lab: CSSProperties = { minHeight: 44, display: "inline-flex", alignItems: "center", padding: "0 14px", borderRadius: 10, border: "1px solid #5c3c48", color: "#f2f3f5", fontSize: 15, cursor: "pointer" };
 
   return (
-    <div data-testid="ai-chat" style={{ border: compact ? "none" : "1px solid #34373c", borderRadius: compact ? 0 : 16, padding: compact ? 0 : 12, display: "flex", flexDirection: "column", gap: 10, background: compact ? "transparent" : "#141416" }}>
+    <div data-testid="ai-chat" style={{ border: compact ? "none" : "1px solid #5c3c48", borderRadius: compact ? 0 : 16, padding: compact ? 0 : 12, display: "flex", flexDirection: "column", gap: 10, background: compact ? "transparent" : "#1c1218" }}>
       <div data-testid="portion-bar" className="ct-sc" aria-label="份量快捷">
         {SHORTCUTS.map((s) => <button type="button" key={s.id} data-testid={`sc-${s.id}`} onClick={() => { const hit = hitFromShortcut(s.id); if (!hit) return; setPending((ps) => addLocalHit(ps, { ...hit, meal })); }}>{s.label}</button>)}
       </div>
@@ -288,12 +288,12 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
           {pending.map((p) => (
             <div key={p.id} data-testid={`pend-${p.name}`} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
               <span style={{ flex: "1 1 140px", color: "#fff", fontSize: 15 }}>{p.name}<span style={{ color: p.missing ? "#ffb020" : "#8e8e93", fontSize: 12 }}>{p.missing ? " · 营养未识别，请补充" : ` · ${p.source === "barcode" ? "条码" : p.source === "table" ? "内置" : "估算"} · 这份 ${Math.round(p.kcal)} kcal · 蛋白 ${p.protein.toFixed(1)} · 碳水 ${p.carbs.toFixed(1)} · 脂肪 ${p.fat.toFixed(1)} · 约 ${per100(p)}/100g`}</span></span>
-              <input aria-label={`${p.name} 克数`} inputMode="decimal" value={String(Math.round(p.grams * 10) / 10)} onChange={(e: ChangeEvent<HTMLInputElement>) => { const v = parseFloat(e.target.value); if (!(v >= 0)) return; setPending((ps) => ps.map((x) => x.id === p.id ? scalePending(x, v) : x)); }} style={{ width: 72, minHeight: 40, borderRadius: 10, border: "1px solid #34373c", background: "#0b0b0b", color: "#fff", fontSize: 16 }} />
+              <input aria-label={`${p.name} 克数`} inputMode="decimal" value={String(Math.round(p.grams * 10) / 10)} onChange={(e: ChangeEvent<HTMLInputElement>) => { const v = parseFloat(e.target.value); if (!(v >= 0)) return; setPending((ps) => ps.map((x) => x.id === p.id ? scalePending(x, v) : x)); }} style={{ width: 72, minHeight: 40, borderRadius: 10, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 }} />
               <span style={{ color: "#8e8e93" }}>克</span>
-              <select aria-label={`${p.name} 餐次`} value={p.meal || meal} onChange={(e: ChangeEvent<HTMLSelectElement>) => setPending((ps) => ps.map((x) => x.id === p.id ? { ...x, meal: e.target.value } : x))} style={{ minHeight: 40, borderRadius: 10, border: "1px solid #34373c", background: "#0b0b0b", color: "#fff", fontSize: 16 }}>
+              <select aria-label={`${p.name} 餐次`} value={p.meal || meal} onChange={(e: ChangeEvent<HTMLSelectElement>) => setPending((ps) => ps.map((x) => x.id === p.id ? { ...x, meal: e.target.value } : x))} style={{ minHeight: 40, borderRadius: 10, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 }}>
                 {MEALS.map((m) => <option key={m}>{m}</option>)}
               </select>
-              <button type="button" aria-label={`移除 ${p.name}`} onClick={() => setPending((ps) => ps.filter((x) => x.id !== p.id))} style={{ minWidth: 44, minHeight: 40, borderRadius: 10, border: "1px solid #34373c", background: "#1c1c1e", color: "#fff" }}>✕</button>
+              <button type="button" aria-label={`移除 ${p.name}`} onClick={() => setPending((ps) => ps.filter((x) => x.id !== p.id))} style={{ minWidth: 44, minHeight: 40, borderRadius: 10, border: "1px solid #5c3c48", background: "#24161c", color: "#fff" }}>✕</button>
               {p.missing && <div style={{ display: "flex", flexWrap: "wrap", gap: 6, width: "100%" }}>
                 {([["kcal", "热量"], ["protein", "蛋白"], ["carbs", "碳水"], ["fat", "脂肪"]] as const).map(([key, lab]) => <input key={key} aria-label={`${p.name} ${lab}`} inputMode="decimal" placeholder={lab} value={p[key] > 0 ? String(Math.round(p[key] * 10) / 10) : ""} onChange={(e: ChangeEvent<HTMLInputElement>) => {
                   const raw = e.target.value;
@@ -306,36 +306,36 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
                     const missing = !(kcal > 0) && !(next.protein > 0) && !(next.carbs > 0) && !(next.fat > 0);
                     return withBase({ ...next, kcal: missing ? 0 : kcal, missing });
                   }));
-                }} style={{ width: 72, minHeight: 40, borderRadius: 10, border: "1px solid #34373c", background: "#0b0b0b", color: "#fff", fontSize: 16 }} />)}
+                }} style={{ width: 72, minHeight: 40, borderRadius: 10, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 }} />)}
               </div>}
             </div>
           ))}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            <button type="button" data-testid="ai-confirm" onClick={confirm} style={{ minHeight: 44, padding: "0 14px", borderRadius: 12, border: "none", background: "#ff9f0a", color: "#111", fontWeight: 700, fontSize: 16 }}>{`确认添加到 ${date}`}</button>
-            <button type="button" onClick={() => { setPending([]); pushBot("已清空待添加，饮食记录没有改动。"); }} style={{ minHeight: 44, padding: "0 14px", borderRadius: 12, border: "1px solid #34373c", background: "#1c1c1e", color: "#fff" }}>清空待添加</button>
+            <button type="button" data-testid="ai-confirm" onClick={confirm} style={{ minHeight: 44, padding: "0 14px", borderRadius: 12, border: "none", background: "#c42a62", color: "#fff", fontWeight: 700, fontSize: 16 }}>{`确认添加到 ${date}`}</button>
+            <button type="button" onClick={() => { setPending([]); pushBot("已清空待添加，饮食记录没有改动。"); }} style={{ minHeight: 44, padding: "0 14px", borderRadius: 12, border: "1px solid #5c3c48", background: "#24161c", color: "#fff" }}>清空待添加</button>
           </div>
         </div>
       )}
       {!compact && <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-        {MEALS.map((m) => <button type="button" key={m} onClick={() => setMeal(m)} style={{ minHeight: 36, padding: "0 10px", borderRadius: 999, border: "none", background: m === meal ? MEAL_C[m] : "#1c1c1e", color: m === meal ? "#111" : "#eee", fontWeight: 600 }}>{m}</button>)}
+        {MEALS.map((m) => <button type="button" key={m} onClick={() => setMeal(m)} style={{ minHeight: 36, padding: "0 10px", borderRadius: 999, border: "none", background: m === meal ? MEAL_C[m] : "#24161c", color: m === meal ? "#1a1008" : "#f7f1ea", fontWeight: 600 }}>{m}</button>)}
       </div>}
-      {!compact && <textarea data-testid="ai-txt" value={txt} placeholder="例如：午餐一碗饭、两个鸡蛋、一掌鸡胸。米饭改成150克。或：九牛巴氏鲜奶200毫升" rows={2} onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setTxt(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(txt); } }} style={{ minHeight: 64, padding: 10, borderRadius: 12, border: "1px solid #34373c", background: "#0b0b0b", color: "#fff", fontSize: 16 }} />}
+      {!compact && <textarea data-testid="ai-txt" value={txt} placeholder="例如：午餐一碗饭、两个鸡蛋、一掌鸡胸。米饭改成150克。或：九牛巴氏鲜奶200毫升" rows={2} onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setTxt(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(txt); } }} style={{ minHeight: 64, padding: 10, borderRadius: 12, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 }} />}
       {!compact && <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <button type="button" data-testid="ai-send" disabled={busy} onClick={() => sendText(txt)} style={{ minHeight: 44, padding: "0 16px", borderRadius: 12, border: "none", background: "#0a84ff", color: "#fff", fontWeight: 700, fontSize: 16, opacity: busy ? 0.6 : 1 }}>发送</button>
+        <button type="button" data-testid="ai-send" disabled={busy} onClick={() => sendText(txt)} style={{ minHeight: 44, padding: "0 16px", borderRadius: 12, border: "none", background: "#e3b34c", color: "#1a1008", fontWeight: 700, fontSize: 16, opacity: busy ? 0.6 : 1 }}>发送</button>
         <label style={lab}>拍照识标签<input data-testid="photo-input" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onPhoto(f); }} /></label>
-        <button type="button" onClick={() => scan ? stopCam() : startCam()} style={{ ...lab, background: "#1c1c1e" }}>{scan ? "停止扫码" : "扫条码"}</button>
-        <label style={{ ...lab, background: "#1c1c1e" }}>相册条码<input data-testid="barcode-file" type="file" accept="image/*" style={{ display: "none" }} onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; readBarcodeFile(f).then((c) => { if (c) { setCode(c.replace(/\D/g, "")); lookup(c); } else setErr("这张图里没有认出条码。可以改拍营养成分表，或手动输入。"); }); }} /></label>
+        <button type="button" onClick={() => scan ? stopCam() : startCam()} style={{ ...lab, background: "#24161c" }}>{scan ? "停止扫码" : "扫条码"}</button>
+        <label style={{ ...lab, background: "#24161c" }}>相册条码<input data-testid="barcode-file" type="file" accept="image/*" style={{ display: "none" }} onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; readBarcodeFile(f).then((c) => { if (c) { setCode(c.replace(/\D/g, "")); lookup(c); } else setErr("这张图里没有认出条码。可以改拍营养成分表，或手动输入。"); }); }} /></label>
       </div>}
       {scan && <video ref={vid} playsInline muted style={{ width: "100%", maxHeight: 240, borderRadius: 10, background: "#000" }} />}
       {!compact && <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end" }}>
-        <label style={{ display: "flex", flexDirection: "column", gap: 4, flex: "1 1 140px" }}><span style={{ color: "#8e8e93", fontSize: 13 }}>手动输入条码</span><input data-testid="barcode-code" inputMode="numeric" value={code} onChange={(e: ChangeEvent<HTMLInputElement>) => setCode(e.target.value.replace(/\D/g, ""))} placeholder="6959909102831" style={{ minHeight: 44, borderRadius: 10, border: "1px solid #34373c", background: "#0b0b0b", color: "#fff", fontSize: 16, padding: "0 10px" }} /></label>
-        <button type="button" data-testid="barcode-lookup" onClick={() => lookup(code)} style={{ ...lab, background: "#1c1c1e" }}>查询</button>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, flex: "1 1 140px" }}><span style={{ color: "#8e8e93", fontSize: 13 }}>手动输入条码</span><input data-testid="barcode-code" inputMode="numeric" value={code} onChange={(e: ChangeEvent<HTMLInputElement>) => setCode(e.target.value.replace(/\D/g, ""))} placeholder="6959909102831" style={{ minHeight: 44, borderRadius: 10, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16, padding: "0 10px" }} /></label>
+        <button type="button" data-testid="barcode-lookup" onClick={() => lookup(code)} style={{ ...lab, background: "#24161c" }}>查询</button>
       </div>}
       {bf && <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <Text>{`${bf.n} · 每100g ${Math.round(bf.k)} kcal · 蛋白 ${bf.p}g · 碳水 ${bf.c}g · 脂肪 ${bf.f}g`}</Text>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          <button type="button" data-testid="barcode-pending" onClick={addBarcode} style={{ minHeight: 44, padding: "0 14px", borderRadius: 12, border: "none", background: "#ff9f0a", color: "#111", fontWeight: 700 }}>放入待添加</button>
-          <button type="button" onClick={() => { onRemember([{ ...bf, mine: true }]); flash("已存入我的食物"); }} style={{ ...lab, background: "#1c1c1e" }}>存为我的食物</button>
+          <button type="button" data-testid="barcode-pending" onClick={addBarcode} style={{ minHeight: 44, padding: "0 14px", borderRadius: 12, border: "none", background: "#c42a62", color: "#fff", fontWeight: 700 }}>放入待添加</button>
+          <button type="button" onClick={() => { onRemember([{ ...bf, mine: true }]); flash("已存入我的食物"); }} style={{ ...lab, background: "#24161c" }}>存为我的食物</button>
         </div>
       </div>}
     </div>

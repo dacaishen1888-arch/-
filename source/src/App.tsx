@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { type ChangeEvent, useRef, Page, Section, Text, Grid, Input, Select, Button, Segmented, Rows, Table, LineChart, WeekBars, Properties, Callout, NumberedList, Toggle, Steps, Floating, Fragment, useGrokTheme, useState, useEffect, useMemo } from "grok/canvas";
-import { MEALS, PROFILE_DEFAULT, QTY_CHIPS, WHEY_DOSE, WHEY_NOTE, WHEY_SCOOP, addDays, analyzeWindow, applyQty, calcTargets, carbWhy, clampQty, migrateProteinTargets, migrateWheySupplement, dayDiff, dueReminders, entryFromFood, entryFromSupplement, fatLeftLabel, foodFromEntry as foodFromEntryEx, formatQty, holdPress, isBaseFoodName, isSameFoodName, isTrain, markReminderSeen, mergeSearchFoods, movingAverage, needsTrainCarb, pickReminder, proteinBand, r0, scaleEntryGrams, scaleEntryKcal, seenReminders, shanghaiClock, shanghaiToday, streakCount, suggestMeal, todayAnalysis, weekBalance, weekday, weekDates, mondayOf, analyzeDates, weeklyDeficit, type Body, type Entry, type Food, type HoldEvent, type HoldState, type Profile, type Reminder, type SavedDayTarget } from "./logic";
+import { MEALS, PROFILE_DEFAULT, QTY_CHIPS, WHEY_DOSE, WHEY_NOTE, WHEY_SCOOP, addDays, analyzeWindow, applyQty, calcTargets, carbWhy, clampQty, migrateProteinTargets, migrateWheySupplement, dayDiff, dayKindLabel, dayKindOf, dayKindShort, dueReminders, entryFromFood, entryFromSupplement, fatLeftLabel, foodFromEntry as foodFromEntryEx, formatQty, holdPress, isBaseFoodName, isSameFoodName, markReminderSeen, mergeSearchFoods, movingAverage, needsTrainCarb, pickReminder, proteinBand, r0, resolveDayKind, scaleEntryGrams, scaleEntryKcal, seenReminders, shanghaiClock, shanghaiToday, streakCount, suggestMeal, todayAnalysis, weekBalance, weekday, weekDates, mondayOf, analyzeDates, weeklyDeficit, type Body, type DayKind, type Entry, type Food, type HoldEvent, type HoldState, type Profile, type Reminder, type SavedDayTarget } from "./logic";
 import { AiChat } from "./AiChat";
 import { callAi, entriesFromPending, loadAi, pendingToFood, type AiCfg, type AiItem } from "./aiChat";
 
@@ -989,7 +989,8 @@ function score(f: Food, raw: string): number {
   if (t.split(" ").includes(a) || t.includes(q)) return 40; if (a !== q && (n.includes(a) || t.includes(a))) return 35;
   if (q.length >= 2 && fuzzy(n, q)) return 20; return 0;
 }
-const MEAL_C: Record<string, string> = { "早餐": "#ff9f0a", "训练后": "#30d158", "午餐": "#0a84ff", "晚餐": "#bf5af2", "加餐": "#ff375f" };
+const MEAL_C: Record<string, string> = { "早餐": "#f0c85a", "训练后": "#ff7aa2", "午餐": "#e2b6f2", "晚餐": "#d08ae0", "加餐": "#ffb086" };
+const INK = "#1a1008";
 const MEAL_I: Record<string, string> = { "早餐": "🌅", "训练后": "💪", "午餐": "☀️", "晚餐": "🌙", "加餐": "🍎" };
 
 function load<T>(key: string, def: T): T { try { const s = localStorage.getItem(key); return s ? (JSON.parse(s) as T) : def; } catch (e) { return def; } }
@@ -1091,20 +1092,20 @@ function WhyTip({ lines }: { lines: string[] }) {
 }
 
 function MealCapsules({ value, onChange, label }: { value: string; onChange: (m: string) => void; label: string }) {
-  return <div className="ct-mcaps" role="group" aria-label={label}>{MEALS.map((m: string) => <button type="button" key={m} className={m === value ? "on" : ""} aria-pressed={m === value} style={m === value ? { background: MEAL_C[m], borderColor: MEAL_C[m], color: "#0b0b0b" } : { color: MEAL_C[m], borderColor: `${MEAL_C[m]}88` }} onClick={() => onChange(m)}>{m}</button>)}</div>;
+  return <div className="ct-mcaps" role="group" aria-label={label}>{MEALS.map((m: string) => <button type="button" key={m} className={m === value ? "on" : ""} aria-pressed={m === value} style={m === value ? { background: MEAL_C[m], borderColor: MEAL_C[m], color: INK } : { color: MEAL_C[m], borderColor: `${MEAL_C[m]}88` }} onClick={() => onChange(m)}>{m}</button>)}</div>;
 }
 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
-const RING_LOW = "#ff9f0a";
-const RING_HIGH = "#ffb020";
-const RING_OK = "#30d158";
+const RING_LOW = "#e3b34c";
+const RING_HIGH = "#ff8f5a";
+const RING_OK = "#3dcc7a";
 
 function WeekRing({ wb }: { wb: ReturnType<typeof weekBalance> }) {
   const VW = 360, VH = 214, cx = 108, cy = 108, OR = 96, stroke = 9, step = 13, LX = 232;
   const rows: { name: string; actual: number; target: number; tone: "ok" | "low" | "high"; color: string; track: string }[] = [
-    { name: "蛋白", actual: wb.p, target: wb.pMin, tone: wb.pTone, color: "#92e82a", track: "#4cd964" },
-    { name: "碳水", actual: wb.c, target: wb.cMin, tone: wb.cTone, color: "#1eeaef", track: "#0a84ff" },
-    { name: "脂肪", actual: wb.f, target: wb.fTarget, tone: wb.fTone, color: "#ffd60a", track: "#ff9f0a" },
+    { name: "蛋白", actual: wb.p, target: wb.pMin, tone: wb.pTone, color: "#f0c85a", track: "#c4922a" },
+    { name: "碳水", actual: wb.c, target: wb.cMin, tone: wb.cTone, color: "#e7b0e4", track: "#a85aad" },
+    { name: "脂肪", actual: wb.f, target: wb.fTarget, tone: wb.fTone, color: "#ffb086", track: "#d4784a" },
   ];
   const badge = wb.badge === "偏高" ? "本周偏高" : wb.badge === "平衡" ? "本周平衡" : "未记录";
   const ink = wb.badge === "偏高" ? RING_HIGH : wb.badge === "平衡" ? RING_OK : "#8e8e93";
@@ -1142,9 +1143,9 @@ function WeekRing({ wb }: { wb: ReturnType<typeof weekBalance> }) {
 
 function DayRings({ d }: { d: { logged: boolean; future: boolean; p: number; pMin: number; c: number; cMin: number; f: number; targetF: number } }) {
   const rows = [
-    { actual: d.p, min: d.pMin, color: "#92e82a" },
-    { actual: d.c, min: d.cMin, color: "#1eeaef" },
-    { actual: d.f, min: d.targetF, color: "#ffd60a" },
+    { actual: d.p, min: d.pMin, color: "#f0c85a" },
+    { actual: d.c, min: d.cMin, color: "#e7b0e4" },
+    { actual: d.f, min: d.targetF, color: "#ffb086" },
   ];
   return <svg viewBox="0 0 36 36" width="100%" aria-hidden="true">
     {rows.map((r, i) => {
@@ -1162,11 +1163,11 @@ function zhMonthDay(iso: string): string {
   return `${Number(iso.slice(5, 7))}月${Number(iso.slice(8))}日`;
 }
 
-function WeekPanel({ log, profile, saved, today, onPick }: { log: Record<string, Entry[]>; profile: Profile; saved: Record<string, Partial<SavedDayTarget>>; today: string; onPick: (iso: string) => void }) {
+function WeekPanel({ log, profile, saved, kinds, today, onPick }: { log: Record<string, Entry[]>; profile: Profile; saved: Record<string, Partial<SavedDayTarget>>; kinds: Record<string, DayKind>; today: string; onPick: (iso: string) => void }) {
   const [monday, setMonday] = useState(() => mondayOf(today));
   const drag = useRef<number | null>(null);
   const dates = weekDates(monday);
-  const wb = useMemo(() => weekBalance(analyzeDates(log, dates, profile, saved), today), [log, dates, profile, saved, today]);
+  const wb = useMemo(() => weekBalance(analyzeDates(log, dates, profile, saved, kinds), today), [log, dates, profile, saved, kinds, today]);
   const atNow = monday >= mondayOf(today);
   const shift = (n: number) => setMonday((cur) => { const next = addDays(cur, n * 7); return next > mondayOf(today) ? cur : next; });
   return <div className="ct-wcard" data-testid="week-panel" onPointerDown={(ev) => { if ((ev.target as HTMLElement).closest("button")) return; drag.current = ev.clientX; }} onPointerUp={(ev) => { if (drag.current == null) return; const dx = ev.clientX - drag.current; drag.current = null; if (dx > 48) shift(-1); else if (dx < -48) shift(1); }} onPointerCancel={() => { drag.current = null; }}>
@@ -1211,6 +1212,12 @@ export default function App() {
   const th = useGrokTheme();
   const today = shanghaiToday();
   const [profile, setProfile] = useState<Profile>(() => ({ ...PROFILE_DEFAULT, ...load<Profile>("fl_profile_v2", PROFILE_DEFAULT) }));
+  const [dayKinds, setDayKinds] = useState<Record<string, DayKind>>(() => {
+    const raw = load<Record<string, string>>("fl_day_kind", {});
+    const out: Record<string, DayKind> = {};
+    Object.entries(raw).forEach(([k, v]) => { if (v === "train" || v === "cardio" || v === "rest") out[k] = v; });
+    return out;
+  });
   const [remindOn, setRemindOn] = useState<boolean>(() => { try { return localStorage.getItem("fl_remind") !== "0"; } catch (e) { return true; } });
   const [pickQty, setPickQty] = useState<Record<string, number>>({});
   const [nudge, setNudge] = useState<Reminder | null>(null);
@@ -1255,6 +1262,7 @@ export default function App() {
   useEffect(() => save("fl_myfoods", myFoods), [myFoods]);
 
   useEffect(() => save("fl_profile_v2", profile), [profile]);
+  useEffect(() => save("fl_day_kind", dayKinds), [dayKinds]);
   useEffect(() => { try { localStorage.setItem("fl_remind", remindOn ? "1" : "0"); } catch (e) { /* ignore */ } }, [remindOn]);
   useEffect(() => save("fl_log", log), [log]);
   useEffect(() => save("fl_body", body), [body]);
@@ -1287,14 +1295,22 @@ export default function App() {
   const [tplName, setTplName] = useState<string>("训练日套餐");
   const [bk, setBk] = useState<string>("");
 
-  const train = isTrain(date);
-  const tg = calcTargets(profile, train);
-  const tgT = calcTargets(profile, true), tgR = calcTargets(profile, false);
+  const autoKind = dayKindOf(date);
+  const kind = resolveDayKind(date, dayKinds);
+  const train = kind === "train";
+  const tg = calcTargets(profile, kind);
+  const tgT = calcTargets(profile, "train"), tgC = calcTargets(profile, "cardio"), tgR = calcTargets(profile, "rest");
+  const pickKind = (next: DayKind) => setDayKinds((M) => {
+    const c = { ...M };
+    if (c[date] === next || next === autoKind) delete c[date];
+    else c[date] = next;
+    return c;
+  });
   const entries: Entry[] = log[date] || [];
   const tot = entries.reduce((a: { k: number; p: number; c: number; f: number }, e: Entry) => ({ k: a.k + e.k, p: a.p + e.p, c: a.c + e.c, f: a.f + e.f }), { k: 0, p: 0, c: 0, f: 0 });
   const coach = todayAnalysis(tot, tg, train, shanghaiClock(new Date()).h);
-  const nudgeRef = useRef<{ log: typeof log; profile: Profile; today: string; remindOn: boolean }>({ log, profile, today, remindOn });
-  nudgeRef.current = { log, profile, today, remindOn };
+  const nudgeRef = useRef<{ log: typeof log; profile: Profile; today: string; remindOn: boolean; dayKinds: Record<string, DayKind> }>({ log, profile, today, remindOn, dayKinds });
+  nudgeRef.current = { log, profile, today, remindOn, dayKinds };
   useEffect(() => {
     if (!remindOn) { setNudge(null); return; }
     let timer = 0;
@@ -1302,8 +1318,9 @@ export default function App() {
       const cur = nudgeRef.current;
       if (!cur.remindOn) return;
       const day = cur.today;
-      const trainNow = isTrain(day);
-      const tgNow = calcTargets(cur.profile, trainNow);
+      const kindNow = resolveDayKind(day, cur.dayKinds);
+      const trainNow = kindNow === "train";
+      const tgNow = calcTargets(cur.profile, kindNow);
       const es = cur.log[day] || [];
       const sum = es.reduce((a: { k: number; p: number; c: number; f: number }, e: Entry) => ({ k: a.k + e.k, p: a.p + e.p, c: a.c + e.c, f: a.f + e.f }), { k: 0, p: 0, c: 0, f: 0 });
       const meals = es.map((e: Entry) => e.meal);
@@ -1430,7 +1447,7 @@ export default function App() {
   const copyYesterday = () => { const y = addDays(date, -1); const es = log[y] || []; if (!es.length) { flash("昨天没有记录"); return; } cloneTo(es); flash(`已复制昨天 ${es.length} 条`); };
   const saveTpl = () => { const n = tplName.trim(); if (!n || !entries.length) { flash("今天还没有记录"); return; } setTpls((T: Record<string, Entry[]>) => ({ ...T, [n]: entries })); flash(`已保存模板“${n}”`); };
   const recent = useMemo(() => { const seen = new Set<string>(); const out: Entry[] = []; Object.keys(log).sort().reverse().forEach((d: string) => [...(log[d] || [])].reverse().forEach((e: Entry) => { if (out.length < 8 && !seen.has(e.name)) { seen.add(e.name); out.push(e); } })); return out; }, [log]);
-  const KEYS = ["fl_profile_v2", "fl_log", "fl_body", "fl_myfoods", "fl_water", "fl_supp", "fl_tpl", "fl_tpl_def", "fl_supp_list", "fl_water_btns"];
+  const KEYS = ["fl_profile_v2", "fl_log", "fl_body", "fl_myfoods", "fl_water", "fl_supp", "fl_tpl", "fl_tpl_def", "fl_supp_list", "fl_water_btns", "fl_day_kind"];
   const backupText = () => { const o: Record<string, unknown> = { app: "我的卡路里", v: 3, at: new Date().toISOString() }; KEYS.forEach((k: string) => { o[k] = load<unknown>(k, null); }); return JSON.stringify(o); };
   const doExport = () => { try { const b = new Blob([backupText()], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `我的卡路里备份-${today}.json`; document.body.appendChild(a); a.click(); a.remove(); flash("已导出备份文件"); } catch (e) { flash("下载失败，请用复制文本"); } };
   const doCopy = () => { const t = backupText(); setBk(t); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => flash("已复制到剪贴板"), () => flash("请长按下方文本框手动复制")); };
@@ -1448,15 +1465,17 @@ export default function App() {
       if (o.fl_tpl_def) setTplDef((D: { train: string; rest: string }) => ({ ...(g("fl_tpl_def") as { train: string; rest: string }), ...D }));
       if (Array.isArray(o.fl_supp_list)) setSuppList((L: SuppItem[]) => [...L, ...(g("fl_supp_list") as SuppItem[]).filter((x: SuppItem) => !L.some((y: SuppItem) => y.n === x.n))]);
       if (Array.isArray(o.fl_water_btns)) setWaterBtns((B: number[]) => [...B, ...(g("fl_water_btns") as number[]).filter((x: number) => !B.includes(x))]);
+      if (o.fl_day_kind && typeof o.fl_day_kind === "object") setDayKinds((K) => ({ ...(g("fl_day_kind") as Record<string, DayKind>), ...K }));
     } else {
       if (o.fl_profile_v2) setProfile(g("fl_profile_v2")); if (o.fl_log) setLog(g("fl_log")); if (o.fl_body) setBody(g("fl_body")); if (o.fl_myfoods) setMyFoods(g("fl_myfoods"));
       if (o.fl_water) setWater(g("fl_water")); if (o.fl_supp) setSupp(g("fl_supp")); if (o.fl_tpl) setTpls(g("fl_tpl")); if (o.fl_tpl_def) setTplDef(g("fl_tpl_def"));
       if (Array.isArray(o.fl_supp_list)) setSuppList(g("fl_supp_list")); if (Array.isArray(o.fl_water_btns)) setWaterBtns(g("fl_water_btns"));
+      if (o.fl_day_kind && typeof o.fl_day_kind === "object") setDayKinds(g("fl_day_kind"));
     }
     setBk(""); flash(merge ? "✓ 已合并导入" : "✓ 已覆盖导入"); };
   const onFile = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files && e.target.files[0]; if (!f) return; f.text().then(doImport); e.target.value = ""; };
   const savedTargets = useMemo(() => load<Record<string, Partial<SavedDayTarget>>>("fl_day_targets", {}), []);
-  const ana = useMemo(() => analyzeWindow(log, date, profile, savedTargets), [log, date, profile, savedTargets]);
+  const ana = useMemo(() => analyzeWindow(log, date, profile, savedTargets, dayKinds), [log, date, profile, savedTargets, dayKinds]);
   const streak = streakCount(log, today);
   const bodyW = body.filter((b: Body) => b.w > 0).slice(-30), bodyWa = body.filter((b: Body) => b.waist > 0).slice(-30);
   const maW = movingAverage(bodyW.map((b: Body) => ({ date: b.date, value: b.w }))).map((b) => ({ date: b.date, w: b.value, waist: 0 }));
@@ -1530,7 +1549,7 @@ export default function App() {
   const suppCard = <div className="ct-ws">
     <div className="ct-sub">饮水</div>
     {spEdit && <NI label="每日饮水目标 L" type="number" value={profile.wt || "3"} onChange={setP("wt")} />}
-    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}><span style={{ fontSize: 15, color: "#fff", fontVariantNumeric: "tabular-nums" }}>{"💧 "}<b>{(wml / 1000).toFixed(2)}</b><span style={{ color: "#8e8e93" }}>{` / ${wtL} L`}</span></span><span style={{ color: "#1eeaef", fontWeight: 700, fontSize: 14 }}>{`${wPct}%`}</span></div>
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}><span style={{ fontSize: 15, color: "#fff", fontVariantNumeric: "tabular-nums" }}>{"💧 "}<b>{(wml / 1000).toFixed(2)}</b><span style={{ color: "#a89496" }}>{` / ${wtL} L`}</span></span><span style={{ color: "#e3b34c", fontWeight: 700, fontSize: 14 }}>{`${wPct}%`}</span></div>
     <div className="ct-wbar"><div style={{ width: `${Math.min(100, wPct)}%` }} /></div>
     <div className={`ct-g3${spEdit ? " ct-edg" : ""}`}>
       {waterBtns.map((x: number, i: number) => spEdit ? <div key={i} data-wb={x} className="ct-pill ct-ed"><button type="button" className="ct-edl" aria-label={`编辑饮水 ${x}`} onClick={() => askWater(i)}><span>{wl(x)}</span></button><button type="button" className="ct-del" aria-label={`删除饮水 ${x}`} onClick={() => delWater(i)}>🗑</button></div> : <button type="button" key={i} className="ct-pill" onClick={() => addWater(x)}><span>{wl(x)}</span></button>)}
@@ -1550,15 +1569,17 @@ export default function App() {
     <Page action={tab !== "settings" ? <button className="ct-gear" aria-label="设置" onClick={() => { setPrevTab(tab === "add" ? "log" : tab); setTab("settings"); window.scrollTo(0, 0); }}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg></button> : undefined} title={tab === "log" ? "今日" : tab === "trend" ? "数据分析" : tab === "add" ? "添加" : "设置"} summary=" " width="column" lang="zh-Hans">
       <style>{CSS}</style>
       <div className="ct-stack">
-      {tab === "log" && <p className="ct-hsub" style={{ marginTop: -4 }}>{`${date} · ${train ? "训练日·高碳" : "休息日·低碳"}`}</p>}
+      {tab === "log" && <p className="ct-hsub" style={{ marginTop: -4 }}>{`${date} · ${dayKindLabel(kind)}${dayKinds[date] ? " · 手动" : ""}`}</p>}
       {tab === "trend" && <p className="ct-hsub" style={{ marginTop: -4 }}>{`截至 ${date} · 上海日历`}</p>}
       {(tab === "log" || tab === "trend" || tab === "add") && dateBar}
       {tab === "log" && <div className="ct-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div className="ct-chead"><h2 className="ct-ctitle">今日圆环</h2><span className={`ct-cycle${train ? "" : " rest"}`} data-testid="day-type">{train ? "训练日·高碳" : "休息日·低碳"}</span></div>
+          <div className="ct-chead"><h2 className="ct-ctitle">今日圆环</h2><span className={`ct-cycle ${kind}`} data-testid="day-type" data-kind={kind} data-manual={dayKinds[date] ? "1" : "0"}>{`${dayKindLabel(kind)}${dayKinds[date] ? "·手动" : ""}`}</span></div>
+          <div className="ct-kinds" role="group" aria-label="今日类型">{(["train", "cardio", "rest"] as DayKind[]).map((k) => <button type="button" key={k} className={`${k}${kind === k ? " on" : ""}`} aria-pressed={kind === k} onClick={() => pickKind(k)}>{dayKindLabel(k)}</button>)}</div>
+          {kind === "train" && weekday(date) === 3 && <p className="ct-leg" data-testid="leg-note">{`周三练腿，碳水可以靠上限 ${tg.cMax}g，热量仍是训练日。`}</p>}
           <ActRings tot={tot} tg={tg} streak={streak} />
         </div>}
       {tab === "log" && <div className="ct-card ct-ana" data-testid="today-analysis">
-          <div className="ct-chead"><h2 className="ct-ctitle">今日分析</h2><span className="ct-ana-side"><WhyTip lines={carbWhy(tg, train)} /><span className={`ct-cycle${train ? "" : " rest"}`}>{train ? "训练日·高碳" : "休息日·低碳"}</span></span></div>
+          <div className="ct-chead"><h2 className="ct-ctitle">今日分析</h2><span className="ct-ana-side"><WhyTip lines={carbWhy(tg, kind)} /><span className={`ct-cycle ${kind}`}>{dayKindLabel(kind)}</span></span></div>
           <div className="ct-chips" data-testid="today-chips">
             {coach.lines.map((l) => <div key={l.name} className={`ct-chip ${l.tone}`} data-macro={l.name} data-must={l.must ? "1" : "0"} data-done={l.done ? "1" : "0"} aria-label={l.text}><span>{l.name}{l.must && !l.done ? <em className="ct-bi">必</em> : null}</span><b>{l.chip}</b>{l.tone === "must" && l.name === "蛋白" ? <small className="ct-floor">到下限</small> : l.tone === "must" && l.name === "碳水" ? <small className="ct-floor">到最低</small> : null}</div>)}
           </div>
@@ -1568,12 +1589,12 @@ export default function App() {
       {tab === "add" && (<Fragment>
       <div className="ct-strip" data-testid="strip">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-          <span><b style={{ color: tot.k > tg.kcal ? "#ff453a" : "#fff" }}>{r0(tot.k)}</b><span style={{ color: "#8e8e93" }}>/{tg.kcal} kcal</span></span>
-          <span style={{ color: tot.k > tg.kcal ? "#ff453a" : "#ffb020", fontWeight: 700 }}>{tot.k > tg.kcal ? `超 ${r0(tot.k - tg.kcal)}` : `剩 ${r0(tg.kcal - tot.k)}`}</span>
-          <span data-must="1" data-done={tot.p >= tg.pMin ? "1" : "0"}><span style={{ color: "#8e8e93" }}>蛋白 </span><b style={{ color: tot.p > tg.pMax ? "#ffb020" : tot.p >= tg.pMin ? "#30d158" : "#ff9f0a" }}>{r0(tot.p)}</b><span style={{ color: "#8e8e93" }}>{`/${proteinBand(tg.pMin, tg.pMax)}g`}</span>{tot.p + 1e-6 < tg.pMin ? <em className="ct-badge">必须吃够</em> : tot.p > tg.pMax ? <em className="ct-badge soft">略超</em> : <em className="ct-badge done">已吃够</em>}</span>
+          <span><b style={{ color: tot.k > tg.kcal ? "#ff5c6a" : "#fff" }}>{r0(tot.k)}</b><span style={{ color: "#a89496" }}>/{tg.kcal} kcal</span></span>
+          <span style={{ color: tot.k > tg.kcal ? "#ff5c6a" : "#e3b34c", fontWeight: 700 }}>{tot.k > tg.kcal ? `超 ${r0(tot.k - tg.kcal)}` : `剩 ${r0(tg.kcal - tot.k)}`}</span>
+          <span data-must="1" data-done={tot.p >= tg.pMin ? "1" : "0"}><span style={{ color: "#a89496" }}>蛋白 </span><b style={{ color: tot.p > tg.pMax ? "#e3b34c" : tot.p >= tg.pMin ? "#3dcc7a" : "#e3b34c" }}>{r0(tot.p)}</b><span style={{ color: "#a89496" }}>{`/${proteinBand(tg.pMin, tg.pMax)}g`}</span>{tot.p + 1e-6 < tg.pMin ? <em className="ct-badge">必须吃够</em> : tot.p > tg.pMax ? <em className="ct-badge soft">略超</em> : <em className="ct-badge done">已吃够</em>}</span>
           {sess.length > 0 && <button type="button" className="ct-sbtn" aria-expanded={sessOpen} onClick={() => setSessOpen(!sessOpen)}>{`本次 ${sess.length} ${sessOpen ? "▴" : "▾"}`}</button>}
         </div>
-        <div className="ct-sbar"><div style={{ width: `${Math.min(100, tot.k / (tg.kcal || 1) * 100)}%`, background: tot.k > tg.kcal ? "#ff453a" : "linear-gradient(90deg,#ff6b2c,#ff2d55)" }} /></div>
+        <div className="ct-sbar"><div style={{ width: `${Math.min(100, tot.k / (tg.kcal || 1) * 100)}%`, background: tot.k > tg.kcal ? "#ff5c6a" : "linear-gradient(90deg,#d4376c,#e3b34c)" }} /></div>
         <div className={`ct-fatleft ${fatLeftLabel(tot.f, tg.f).tone}`} data-testid="fat-left">{fatLeftLabel(tot.f, tg.f).text}</div>
         {sessOpen && sess.length > 0 && <div className="ct-sess">{sess.map((e: Entry) => <div key={e.id} className={hl.includes(e.id) ? "ct-hl" : ""}><span>{e.name}{e.grams ? ` ${r0(e.grams)}g` : ""}<span style={{ color: "#8e8e93" }}>{` · ${r0(e.k)}kcal`}</span></span><button type="button" aria-label={`删除 ${e.name}`} onClick={() => rmIds([e.id])}>✕</button></div>)}</div>}
       </div>
@@ -1746,24 +1767,25 @@ export default function App() {
       <Fragment><div className="ct-card" data-testid="ana-card" data-end={date} data-logged={loggedN} data-avgk={ana.avgKLogged} data-over={ana.overCount}>
         <div className="ct-chead"><h2 className="ct-ctitle">{`近7天 · ${ana.days[0] ? `${Number(ana.days[0].date.slice(5, 7))}月${Number(ana.days[0].date.slice(8))}日` : ""} 至 ${Number(date.slice(5, 7))}月${Number(date.slice(8))}日`}</h2></div>
         <div className="ct-seg2" role="group" aria-label="分析范围"><button type="button" className={weekOn ? "" : "on"} aria-pressed={!weekOn} onClick={() => setWeekOn(false)}>每日</button><button type="button" className={weekOn ? "on" : ""} aria-pressed={weekOn} onClick={() => setWeekOn(true)}>一周</button></div>
-        {weekOn ? <WeekPanel log={log} profile={profile} saved={savedTargets} today={today} onPick={(iso) => { setDate(iso); setWeekOn(false); }} /> : <div data-testid="day-view">
-        <p className="ct-note">每一天只和自己的目标比，规则与今日圆环相同：实际热量高于目标才算超出。未记录不计入超标，也不算成没吃够。没有当天保存的目标时，按当前碳循环重算：训练日高碳，休息日低碳。</p>
+        {weekOn ? <WeekPanel log={log} profile={profile} saved={savedTargets} kinds={dayKinds} today={today} onPick={(iso) => { setDate(iso); setWeekOn(false); }} /> : <div data-testid="day-view">
+        <p className="ct-note">每一天只和自己的目标比，规则与今日圆环相同：实际热量高于目标才算超出。未记录不计入超标，也不算成没吃够。没有当天保存的目标时，按当前安排重算：周一到周五训练日高碳，周六有氧日中碳，周日休息日低碳。某一天手动改过类型的，按改过的类型算。</p>
         <div className="ct-metrics">
           <div className={`ct-metric ${ana.proteinDays > 0 && ana.proteinReached === ana.proteinDays ? "ct-hit" : "ct-need"}`} data-testid="protein-reach"><span>蛋白吃够</span><b>{ana.proteinReached}<small style={{ fontSize: 14, color: "#8e8e93" }}>{`/${ana.proteinDays} 天`}</small></b></div>
           <div className={`ct-metric ${ana.trainLogged > 0 && ana.trainCarbReached === ana.trainLogged ? "ct-hit" : "ct-need"}`} data-testid="carb-reach"><span>训练日碳水吃够</span><b>{ana.trainCarbReached}<small style={{ fontSize: 14, color: "#8e8e93" }}>{`/${ana.trainLogged} 天`}</small></b></div>
           <div className="ct-metric"><span>已记录</span><b>{loggedN}<small style={{ fontSize: 14, color: "#8e8e93" }}>/7 天</small></b></div>
           <div className="ct-metric"><span>日均缺口</span><b>{loggedN ? ana.avgDeficit : "—"}<small style={{ fontSize: 14, color: "#8e8e93" }}> kcal</small></b></div>
         </div>
-        <p className="ct-note">缺口是当天消耗估算减去实际摄入，只算已记录的日子。训练日和休息日各用自己的目标，白线按天阶梯变化。未记录不进平均，也不算没吃够。</p>
+        <p className="ct-note">缺口是当天消耗估算减去实际摄入，只算已记录的日子。训练日、有氧日和休息日各用自己的目标，浅色线按天阶梯变化。未记录不进平均，也不算没吃够。</p>
         <GroupAvg title="训练日" g={ana.trainAvg} />
+        <GroupAvg title="有氧日" g={ana.cardioAvg} />
         <GroupAvg title="休息日" g={ana.restAvg} />
-        <WeekBars days={ana.days.map((d) => ({ label: `${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8))}`, sub: d.train ? "训练" : "休息", kcal: d.status === "未记录" ? null : d.shownK, target: d.targetK, status: d.status }))} />
+        <WeekBars days={ana.days.map((d) => ({ label: `${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8))}`, sub: dayKindShort(d.kind), kcal: d.status === "未记录" ? null : d.shownK, target: d.targetK, status: d.status }))} />
         <div className="ct-days">
           {[...ana.days].reverse().map((d) => {
             const wd = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][weekday(d.date)];
             const cls = d.status === "超出" ? "over" : d.status === "未超标" ? "ok" : "none";
             return <div key={d.date} className={`ct-day${d.date === date ? " on" : ""}`} data-testid={`day-${d.date}`} data-status={d.status}>
-              <div className="ct-day-top"><b>{`${Number(d.date.slice(5, 7))}月${Number(d.date.slice(8))}日 ${wd} · ${d.train ? "训练日" : "休息日"}`}</b><span className={`ct-st ${cls}`}>{d.status}</span></div>
+              <div className="ct-day-top"><b>{`${Number(d.date.slice(5, 7))}月${Number(d.date.slice(8))}日 ${wd} · ${dayKindLabel(d.kind)}`}</b><span className={`ct-st ${cls}`}>{d.status}</span></div>
               {d.status === "未记录" ? <p className="ct-note">没有饮食记录。不和目标比较，也不算未达标。</p> : <Fragment>
                 <div className="ct-day-k">{d.shownK}<small>kcal</small></div>
                 <p className="ct-note">{`目标 ${d.targetK} kcal · ${d.targetSource === "saved" ? "当天保存的目标" : "按当前参数重算"} · ${d.status === "超出" ? `超出 ${d.gap}` : `还剩 ${d.gap}`}`}</p>
@@ -1827,13 +1849,14 @@ export default function App() {
           <NI label="基础代谢 kcal（可选，留空按公式）" type="number" value={profile.bmr || ""} onChange={setP("bmr")} placeholder="1795" />
           <Select label="训练日活动系数（用来估算缺口）" options={[{ value: "1.45", label: "1.45 久坐办公+训练" }, { value: "1.6", label: "1.6 训练+日常6-8k步" }, { value: "1.75", label: "1.75 训练+体力活/1万步+" }]} value={profile.act} onChange={setP("act")} />
         </Grid>
-        <Text>{`碳循环：训练日高碳保力量，休息日低碳拉缺口，周平均每日缺口约 ${weeklyDeficit(profile)} kcal。`}</Text>
+        <Text>{`周一到周五训练日高碳，周六有氧日中碳，周日休息日低碳。周平均每日缺口约 ${weeklyDeficit(profile)} kcal。某一天可以在今日页改类型，不会改掉下面已经填过的数字。`}</Text>
         <Table columns={["", "热量", "蛋白", "碳水", "脂肪"]} rows={[
           ["训练日·高碳", `${tgT.kcal}`, `${proteinBand(tgT.pMin, tgT.pMax)}g`, `${proteinBand(tgT.cMin, tgT.cMax)}g`, `${tgT.f}g`],
+          ["有氧日·中碳", `${tgC.kcal}`, `${proteinBand(tgC.pMin, tgC.pMax)}g`, `${proteinBand(tgC.cMin, tgC.cMax)}g`, `${tgC.f}g`],
           ["休息日·低碳", `${tgR.kcal}`, `${proteinBand(tgR.pMin, tgR.pMax)}g`, `${proteinBand(tgR.cMin, tgR.cMax)}g`, `${tgR.f}g`],
         ]} />
-        <Text>{`BMR ${tgT.bmr} kcal（${tgT.bmrSource === "measured" ? "使用填写值" : tgT.bmrSource === "katch" ? "Katch-McArdle" : "Mifflin"}）；去脂体重 ${tgT.lbm} kg。TDEE 训练日 ${tgT.tdee}、休息日 ${tgR.tdee} kcal。周一到周五为训练日。`}</Text>
-        <Text>{`蛋白每天 ${proteinBand(tgT.pMin, tgT.pMax)}g。训练日碳水 ${proteinBand(tgT.cMin, tgT.cMax)}g，休息日碳水 ${proteinBand(tgR.cMin, tgR.cMax)}g。没到最低是橙色，区间里是绿色，超过最高只轻轻提示。热量仍按蛋白 ${tgT.pRef}g、碳水训练 ${tgT.cRef}g / 休息 ${tgR.cRef}g 配平，所以还是 ${tgT.kcal} 和 ${tgR.kcal}。下面留空就用这些区间。`}</Text>
+        <Text>{`BMR ${tgT.bmr} kcal（${tgT.bmrSource === "measured" ? "使用填写值" : tgT.bmrSource === "katch" ? "Katch-McArdle" : "Mifflin"}）；去脂体重 ${tgT.lbm} kg。TDEE 训练日 ${tgT.tdee}、有氧日 ${tgC.tdee}、休息日 ${tgR.tdee} kcal。周三仍是训练日，练腿时碳水可以靠上限。`}</Text>
+        <Text>{`蛋白每天 ${proteinBand(tgT.pMin, tgT.pMax)}g，到 ${tgT.pMin}g 就算吃够。${tgT.pMin === 160 && tgT.pMax >= 175 ? "170g 只是尽量靠近的加码，圆环仍以 160g 为 100%。" : ""}训练日碳水 ${proteinBand(tgT.cMin, tgT.cMax)}g，有氧日碳水 ${proteinBand(tgC.cMin, tgC.cMax)}g，休息日碳水 ${proteinBand(tgR.cMin, tgR.cMax)}g。没到最低是金色，区间里是绿色，超过最高只轻轻提示。训练日和休息日的热量仍按蛋白 ${tgT.pRef}g、碳水 ${tgT.cRef}g / ${tgR.cRef}g 配平。有氧日默认约 ${tgC.kcal} kcal、脂肪约 ${tgC.f}g。下面留空就用这些区间，已经填过的数字会保留。`}</Text>
         <Grid columns={2} plain>
           <NI label="训练日热量覆盖" type="number" value={profile.tk || ""} onChange={setP("tk")} placeholder={String(tgT.kcal)} />
           <NI label="蛋白下限 g" type="number" value={profile.pLo || ""} onChange={setP("pLo")} placeholder={String(tgT.pMin)} />
@@ -1843,6 +1866,10 @@ export default function App() {
           <NI label="休息日碳水最低 g" type="number" value={profile.rcLo || ""} onChange={setP("rcLo")} placeholder={String(tgR.cMin)} />
           <NI label="休息日碳水最高 g" type="number" value={profile.rcHi || ""} onChange={setP("rcHi")} placeholder={String(tgR.cMax)} />
           <NI label="训练日脂肪 g" type="number" value={profile.tf || ""} onChange={setP("tf")} placeholder={String(tgT.f)} />
+          <NI label="有氧日热量覆盖" type="number" value={profile.mk || ""} onChange={setP("mk")} placeholder={String(tgC.kcal)} />
+          <NI label="有氧日碳水最低 g" type="number" value={profile.mcLo || ""} onChange={setP("mcLo")} placeholder={String(tgC.cMin)} />
+          <NI label="有氧日碳水最高 g" type="number" value={profile.mcHi || ""} onChange={setP("mcHi")} placeholder={String(tgC.cMax)} />
+          <NI label="有氧日脂肪 g" type="number" value={profile.mf || ""} onChange={setP("mf")} placeholder={String(tgC.f)} />
           <NI label="休息日热量覆盖" type="number" value={profile.rk || ""} onChange={setP("rk")} placeholder={String(tgR.kcal)} />
           <NI label="休息日脂肪 g" type="number" value={profile.rf || ""} onChange={setP("rf")} placeholder={String(tgR.f)} />
         </Grid>
@@ -1904,7 +1931,7 @@ export default function App() {
       {createPortal(<nav className="ct-tabbar">
         <div className="ct-hump" aria-hidden="true" /><svg className="ct-hump-line" width="188" height="20" viewBox="0 0 188 20" aria-hidden="true"><path d="M0 19.5 C30 19.5 52 18 69.3 10.8 A35 35 0 0 1 118.7 10.8 C136 18 158 19.5 188 19.5" fill="none" stroke="rgba(255,255,255,.12)" strokeWidth="1" /></svg>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 64px 1fr", gap: 4, width: "100%", alignItems: "center" }}>
-          {[TABS[0], null, TABS[1]].map((t: { v: string; l: string } | null, i: number) => t === null ? <div key="fab" style={{ display: "flex", justifyContent: "center", alignItems: "center" }}><button type="button" className="ct-cfab" aria-label="添加食物" onClick={() => { setTab("add"); window.scrollTo(0, 0); }}><svg width="24" height="24" viewBox="0 0 30 30" aria-hidden="true"><path d="M15 4v22M4 15h22" stroke="#000" strokeWidth="4.4" strokeLinecap="round" /></svg></button></div> : (
+          {[TABS[0], null, TABS[1]].map((t: { v: string; l: string } | null, i: number) => t === null ? <div key="fab" style={{ display: "flex", justifyContent: "center", alignItems: "center" }}><button type="button" className="ct-cfab" aria-label="添加食物" onClick={() => { setTab("add"); window.scrollTo(0, 0); }}><svg width="24" height="24" viewBox="0 0 30 30" aria-hidden="true"><path d="M15 4v22M4 15h22" stroke="#f6e7c1" strokeWidth="4.4" strokeLinecap="round" /></svg></button></div> : (
             <button key={t.v} type="button" className={`ct-tab${tab === t.v ? " on" : ""}`} aria-current={tab === t.v ? "page" : undefined} onClick={() => { setTab(t.v); window.scrollTo(0, 0); }}><span className="ct-tab-i">{t.l.split(" ")[0]}</span><span>{t.l.split(" ").slice(1).join(" ")}</span></button>
           ))}
         </div>
@@ -1942,16 +1969,16 @@ function AiSettings({ flash }: { flash: (m: string) => void }) {
 
 
 const CSS = `
-:root{--ct-grad:linear-gradient(90deg,#ff7a18,#ffc23d 45%,#22c5b4)}
-html,body{background:#000!important;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
-section,[data-section]{background:#1c1c1e;border:none;border-radius:20px;padding:16px;margin:0}
-.ct-card{background:#1c1c1e;border:none;border-radius:20px;padding:16px;margin:0}
+:root{--ct-grad:linear-gradient(100deg,#ff6b93,#d4376c 46%,#e3b34c);--ct-bg:#10080d;--ct-card:#1c1218;--ct-gold:#e3b34c;--ct-rose:#d4376c}
+html,body{background:var(--ct-bg)!important;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+section,[data-section]{background:var(--ct-card);border:none;border-radius:20px;padding:16px;margin:0}
+.ct-card{background:var(--ct-card);border:1px solid rgba(227,179,76,.12);border-radius:20px;padding:16px;margin:0}
 .ct-stack{display:flex;flex-direction:column;gap:12px}
 .ct-grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .ct-htitle{margin:0;font-size:34px;font-weight:800;letter-spacing:-.4px;color:#fff;line-height:1.05}
 body h1:not(.ct-htitle){font-size:34px!important;font-weight:800!important;letter-spacing:-.4px!important;line-height:1.05!important;color:#fff!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important}
 body h1:not(.ct-htitle)+div .ct-gear{margin-top:2px}
-.ct-hsub{margin:4px 0 0;font-size:13px;color:#8e8e93;font-weight:500}
+.ct-hsub{margin:4px 0 0;font-size:13px;color:#cbb6c0;font-weight:500}
 .ct-chead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px}
 .ct-ctitle{margin:0;font-size:17px;font-weight:700;color:#fff;letter-spacing:-.2px}
 .ct-chev{flex:none;width:28px;height:28px;border-radius:14px;border:none;background:rgba(255,255,255,.08);color:rgba(235,235,245,.55);font-size:18px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer}
@@ -1961,89 +1988,96 @@ body h1:not(.ct-htitle)+div .ct-gear{margin-top:2px}
 .ct-bigval{font-size:28px;font-weight:800;letter-spacing:-.6px;line-height:1.05;font-variant-numeric:tabular-nums}
 .ct-edg{grid-template-columns:repeat(2,minmax(0,1fr))!important}
 .ct-big{font-size:44px;font-weight:800;line-height:1;letter-spacing:-1px;background:var(--ct-grad);-webkit-background-clip:text;background-clip:text;color:transparent}
-.ct-sub{color:#9a9a9a;font-size:13px}
-.ct-bar{height:10px;border-radius:999px;background:#262626;overflow:hidden}.ct-bar.slim{height:6px}
+.ct-sub{color:#cbb6c0;font-size:13px}
+.ct-bar{height:10px;border-radius:999px;background:#2a1a22;overflow:hidden}.ct-bar.slim{height:6px}
 .ct-bar i{display:block;height:100%;border-radius:999px;transition:width .5s cubic-bezier(.2,.8,.2,1)}
-.ct-ic{min-width:44px;min-height:44px;border-radius:12px;border:1px solid #262626;background:#161616;color:#ddd;font-size:18px;cursor:pointer;transition:transform .1s,background .2s}
+.ct-ic{min-width:44px;min-height:44px;border-radius:12px;border:1px solid rgba(227,179,76,.28);background:#1a1016;color:#f6efe8;font-size:18px;cursor:pointer;transition:transform .1s,background .2s}
 button:active,.ct-row:active{transform:scale(.97);opacity:.85}
-.ct-row{display:flex;gap:8px;transition:background .15s}.ct-row:hover{background:#1a1a1a}
-.ct-fab{position:fixed;right:20px;bottom:calc(72px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:28px;border:none;background:var(--ct-grad);color:#000;font-size:30px;font-weight:700;box-shadow:0 8px 24px rgba(255,140,40,.35);z-index:55;cursor:pointer}
-.ct-tabbar{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom)*0.5 + 8px);width:auto;margin:0;border-radius:32px;z-index:50;box-sizing:border-box;min-height:64px;padding:6px 8px;background:rgba(40,40,44,.45);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);border:.5px solid rgba(255,255,255,.12);box-shadow:0 10px 32px rgba(0,0,0,.35),inset 0 .5px 0 rgba(255,255,255,.08)}
+.ct-row{display:flex;gap:8px;transition:background .15s}.ct-row:hover{background:#24161c}
+.ct-fab{position:fixed;right:20px;bottom:calc(72px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:28px;border:none;background:var(--ct-grad);color:#fff;font-size:30px;font-weight:700;box-shadow:0 8px 24px rgba(212,55,108,.4);z-index:55;cursor:pointer}
+.ct-tabbar{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom)*0.5 + 8px);width:auto;margin:0;border-radius:32px;z-index:50;box-sizing:border-box;min-height:64px;padding:6px 8px;background:rgba(28,12,18,.72);-webkit-backdrop-filter:blur(24px) saturate(160%);backdrop-filter:blur(24px) saturate(160%);border:.5px solid rgba(227,179,76,.28);box-shadow:0 10px 32px rgba(0,0,0,.45),inset 0 .5px 0 rgba(227,179,76,.16)}
 .ct-tabbar::before{content:none;display:none}
 .ct-hump{display:none}
 .ct-hump-line{display:none}
-.ct-tab{min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:none;background:transparent;color:rgba(255,255,255,.55);font-size:11px;font-weight:500;cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent;border-radius:22px;padding:4px 6px}.ct-tab-i{font-size:20px;line-height:1;filter:grayscale(1);opacity:.7}.ct-tab.on{color:#fff;font-weight:700;background:rgba(255,255,255,.12)}.ct-tab.on .ct-tab-i{filter:none;opacity:1}
-.ct-tb{flex:none;width:44px;height:44px;border-radius:12px;border:1px solid #34373c;background:#1f1f1f;color:#fff;font-size:18px;cursor:pointer;touch-action:manipulation}.ct-tb-del{border-color:#5a2326;background:#2a1416}
+.ct-tab{min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:none;background:transparent;color:rgba(246,231,214,.62);font-size:11px;font-weight:500;cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent;border-radius:22px;padding:4px 6px}.ct-tab-i{font-size:20px;line-height:1;filter:grayscale(.4);opacity:.75}.ct-tab.on{color:#f6e7c1;font-weight:700;background:rgba(212,55,108,.34)}.ct-tab.on .ct-tab-i{filter:none;opacity:1}
+.ct-tb{flex:none;width:44px;height:44px;border-radius:12px;border:1px solid rgba(227,179,76,.28);background:#24161c;color:#fff;font-size:18px;cursor:pointer;touch-action:manipulation}.ct-tb-del{border-color:#7a3040;background:#3a1822}
 .ct-tabbar::after{content:none;display:none}
-.ct-cfab{position:relative;left:auto;top:auto;transform:none;z-index:2;width:52px;height:52px;margin:0 auto;border-radius:26px;display:flex;align-items:center;justify-content:center;padding:0;border:none;background:linear-gradient(135deg,#ffe14d,#ff9f0a);color:#000;font-size:28px;font-weight:800;line-height:1;box-shadow:0 4px 14px rgba(255,159,10,.35);cursor:pointer;touch-action:manipulation}.ct-cfab:active{transform:scale(.94)}
-.ct-atoast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(78px + env(safe-area-inset-bottom)*0.5);z-index:70;display:flex;align-items:center;gap:12px;width:calc(100vw - 32px);max-width:420px;justify-content:space-between;box-sizing:border-box;padding:10px 10px 10px 16px;border-radius:14px;background:#2c2c2e;border:1px solid rgba(255,255,255,.1);color:#fff;font-size:15px;box-shadow:0 8px 24px rgba(0,0,0,.5);animation:ctT .25s ease-out}.ct-atoast span{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ct-atoast button{flex:none;min-height:36px;padding:0 12px;border:none;border-radius:10px;background:rgba(255,176,32,.18);color:#ffb020;font-size:15px;font-weight:700;cursor:pointer}
+.ct-cfab{position:relative;left:auto;top:auto;transform:none;z-index:2;width:52px;height:52px;margin:0 auto;border-radius:26px;display:flex;align-items:center;justify-content:center;padding:0;border:1.5px solid #e3b34c;background:linear-gradient(145deg,#e85a86,#7a1d45);color:#f6e7c1;font-size:28px;font-weight:800;line-height:1;box-shadow:0 4px 16px rgba(212,55,108,.45);cursor:pointer;touch-action:manipulation}.ct-cfab:active{transform:scale(.94)}
+.ct-atoast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(78px + env(safe-area-inset-bottom)*0.5);z-index:70;display:flex;align-items:center;gap:12px;width:calc(100vw - 32px);max-width:420px;justify-content:space-between;box-sizing:border-box;padding:10px 10px 10px 16px;border-radius:14px;background:#2a1a22;border:1px solid rgba(227,179,76,.28);color:#fff;font-size:15px;box-shadow:0 8px 24px rgba(0,0,0,.5);animation:ctT .25s ease-out}.ct-atoast span{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ct-atoast button{flex:none;min-height:36px;padding:0 12px;border:none;border-radius:10px;background:rgba(227,179,76,.18);color:#e3b34c;font-size:15px;font-weight:700;cursor:pointer}
 @keyframes ctT{from{opacity:0;transform:translate(-50%,12px)}to{opacity:1;transform:translate(-50%,0)}}
-.ct-strip{position:sticky;top:env(safe-area-inset-top);z-index:30;background:#111113;border:1px solid #26262a;border-radius:14px;padding:8px 12px;font-size:13px;color:#eee;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;gap:6px}
-.ct-sbar{height:4px;border-radius:2px;background:rgba(255,45,85,.18);overflow:hidden}.ct-sbar>div{height:100%;border-radius:2px;transition:width .5s}
+.ct-strip{position:sticky;top:env(safe-area-inset-top);z-index:30;background:#1a1016;border:1px solid rgba(227,179,76,.22);border-radius:14px;padding:8px 12px;font-size:13px;color:#f6efe8;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;gap:6px}
+.ct-sbar{height:4px;border-radius:2px;background:rgba(212,55,108,.22);overflow:hidden}.ct-sbar>div{height:100%;border-radius:2px;transition:width .5s}
 .ct-sbtn{min-height:28px;padding:0 8px;border-radius:8px;border:1px solid #333;background:#1c1c1e;color:#ddd;font-size:12px;cursor:pointer}
 .ct-sess{display:flex;flex-direction:column;max-height:30vh;overflow-y:auto}.ct-sess>div{display:flex;justify-content:space-between;align-items:center;padding:4px 2px;border-top:1px solid #222}.ct-sess button{width:32px;height:32px;border:none;background:none;color:#8e8e93;font-size:15px;cursor:pointer}
-.ct-hl{animation:ctH 1.4s ease-out}@keyframes ctH{0%,30%{background:rgba(255,176,32,.25)}100%{background:transparent}}
-.ct-ib{flex:none;display:flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border-radius:16px;border:.5px solid rgba(255,255,255,.14);background:rgba(255,255,255,.08);color:rgba(235,235,245,.6);cursor:pointer;-webkit-tap-highlight-color:transparent}.ct-ib:active{background:rgba(255,255,255,.16)}.ct-ib.on{background:rgba(146,232,42,.18);border-color:rgba(146,232,42,.4);color:#92e82a}
-.ct-mini{height:36px;min-height:36px;width:76px;box-sizing:border-box;padding:4px 8px;border-radius:10px;border:1px solid #3a3a3c;background:#0b0b0b;color:#fff;font-size:15px}
+.ct-hl{animation:ctH 1.4s ease-out}@keyframes ctH{0%,30%{background:rgba(227,179,76,.28)}100%{background:transparent}}
+.ct-ib{flex:none;display:flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border-radius:16px;border:.5px solid rgba(227,179,76,.28);background:rgba(255,255,255,.06);color:rgba(246,231,214,.7);cursor:pointer;-webkit-tap-highlight-color:transparent}.ct-ib:active{background:rgba(212,55,108,.24)}.ct-ib.on{background:rgba(61,204,122,.18);border-color:rgba(61,204,122,.45);color:#3dcc7a}
+.ct-mini{height:36px;min-height:36px;width:76px;box-sizing:border-box;padding:4px 8px;border-radius:10px;border:1px solid rgba(227,179,76,.28);background:#140c10;color:#fff;font-size:15px}
 select.ct-mini{width:88px}
-.ct-ws{display:flex;flex-direction:column;gap:12px}.ct-sub{font-size:13px;color:#8e8e93;font-weight:600;letter-spacing:.5px}
-.ct-wbar{height:8px;border-radius:4px;background:rgba(30,234,239,.14);overflow:hidden}.ct-wbar>div{height:100%;border-radius:4px;background:linear-gradient(90deg,#0a84ff,#1eeaef);transition:width .4s}
+.ct-ws{display:flex;flex-direction:column;gap:12px}.ct-sub{font-size:13px;color:#cbb6c0;font-weight:600;letter-spacing:.5px}
+.ct-wbar{height:8px;border-radius:4px;background:rgba(212,55,108,.18);overflow:hidden}.ct-wbar>div{height:100%;border-radius:4px;background:linear-gradient(90deg,#d4376c,#e3b34c);transition:width .4s}
 .ct-g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .ct-pill{display:flex;align-items:center;justify-content:center;gap:4px;height:40px;min-width:0;box-sizing:border-box;padding:0 10px;border-radius:20px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#eee;font-size:14px;cursor:pointer;-webkit-tap-highlight-color:transparent;font-variant-numeric:tabular-nums}.ct-pill:active{background:rgba(255,255,255,.12)}
 .ct-pill span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ct-chip.on{background:#92e82a;border-color:#92e82a;color:#0b0b0b;font-weight:600}
+.ct-chip.on{background:#e3b34c;border-color:#e3b34c;color:#1a1008;font-weight:600}
 .ct-add{border-style:dashed;color:#8e8e93}
 .ct-ed{padding:0 4px 0 0;justify-content:space-between;cursor:default;gap:2px}.ct-edl{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:2px;height:100%;padding:0 0 0 8px;border:none;background:none;color:#eee;font-size:12px;cursor:pointer}.ct-edl span{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.ct-edl svg{flex:none;color:#8e8e93}
 .ct-del{flex:none;width:22px;height:22px;border-radius:11px;border:none;background:rgba(255,69,58,.16);font-size:11px;cursor:pointer;padding:0;line-height:1}
 .ct-mine{display:inline-flex;align-items:center;gap:2px;max-width:100%}
-.ct-seg{position:sticky;top:env(safe-area-inset-top);z-index:30;background:#000;padding:6px 0}.ct-seg>div{width:100%;align-self:stretch!important;box-sizing:border-box;display:grid!important;grid-template-columns:repeat(3,1fr)}
+.ct-seg{position:sticky;top:env(safe-area-inset-top);z-index:30;background:#10080d;padding:6px 0}.ct-seg>div{width:100%;align-self:stretch!important;box-sizing:border-box;display:grid!important;grid-template-columns:repeat(3,1fr)}
 .ct-gear{display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border-radius:18px;border:.5px solid rgba(255,255,255,.14);background:rgba(255,255,255,.08);color:rgba(235,235,245,.6);cursor:pointer;transition:background .15s,color .15s;-webkit-tap-highlight-color:transparent}.ct-gear:active{background:rgba(255,255,255,.16);color:rgba(235,235,245,.85)}
 .ct-more summary{min-height:44px;display:flex;align-items:center;color:#9a9a9a;cursor:pointer}
 .ct-metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
-.ct-metric{background:#2c2c2e;border-radius:16px;padding:12px 14px;min-width:0}
+.ct-metric{background:#261820;border-radius:16px;padding:12px 14px;min-width:0}
 .ct-metric b{display:block;margin-top:2px;font-size:26px;font-weight:800;letter-spacing:-.5px;color:#fff;font-variant-numeric:tabular-nums;line-height:1.1}
-.ct-metric span{color:#8e8e93;font-size:12px;line-height:1.35}
+.ct-metric span{color:#cbb6c0;font-size:12px;line-height:1.35}
 .ct-days{display:flex;flex-direction:column;gap:8px;margin-top:12px}
-.ct-day{background:#2c2c2e;border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:4px}
-.ct-day.on{box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.35)}
+.ct-day{background:#261820;border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.ct-day.on{box-shadow:inset 0 0 0 1.5px rgba(227,179,76,.55)}
 .ct-day-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .ct-day-top b{font-size:15px;color:#fff;font-weight:700}
 .ct-day-k{font-size:28px;font-weight:800;letter-spacing:-.6px;color:#fff;font-variant-numeric:tabular-nums;line-height:1.1}
 .ct-day-k small{font-size:13px;font-weight:600;color:#8e8e93;margin-left:4px}
-.ct-note{color:#8e8e93;font-size:12px;line-height:1.5;margin:0}
-.ct-cycle{flex:none;font-size:12px;font-weight:700;border-radius:999px;padding:4px 8px;background:rgba(255,159,10,.16);color:#ff9f0a}
-.ct-cycle.rest{background:rgba(10,132,255,.16);color:#64d2ff}
+.ct-note{color:#cbb6c0;font-size:12px;line-height:1.5;margin:0}
+.ct-leg{margin:0;color:#e3b34c;font-size:12px;line-height:1.4}
+.ct-kinds{display:flex;flex-wrap:wrap;gap:4px}
+.ct-kinds button{min-height:32px;padding:0 8px;border-radius:16px;border:1px solid rgba(227,179,76,.35);background:transparent;color:#f0d7a8;font-size:12px;font-weight:700;cursor:pointer}
+.ct-kinds button.on{background:#d4376c;border-color:#d4376c;color:#fff}
+.ct-kinds button.cardio.on{background:#e3b34c;border-color:#e3b34c;color:#1a1008}
+.ct-kinds button.rest.on{background:#4a3044;border-color:#e7b0e4;color:#f7f1ea}
+.ct-cycle{flex:none;font-size:12px;font-weight:700;border-radius:999px;padding:4px 8px;background:rgba(212,55,108,.2);color:#ff8fb3}
+.ct-cycle.cardio{background:rgba(227,179,76,.18);color:#f0c85a}
+.ct-cycle.rest{background:rgba(231,176,228,.16);color:#e7b0e4}
 .ct-carb{margin:6px 0 0;font-size:12px;line-height:1.4;color:#8e8e93}
 .ct-gap b{font-size:15px;font-weight:700;letter-spacing:0;line-height:1.35}
-.ct-gap.over b{color:#ff453a}
-.ct-gap.near b{color:#ffb020}
-.ct-gap.low b,.ct-gap.ok b{color:#f2f3f5;font-weight:600}
-.ct-need b{color:#ff9f0a}
-.ct-hit b{color:#30d158}
-.ct-group{background:#2c2c2e;border-radius:16px;padding:12px 14px;margin:0 0 8px}
+.ct-gap.over b{color:#ff5c6a}
+.ct-gap.near b{color:#e3b34c}
+.ct-gap.low b,.ct-gap.ok b{color:#f7f1ea;font-weight:600}
+.ct-need b{color:#e3b34c}
+.ct-hit b{color:#3dcc7a}
+.ct-group{background:#261820;border-radius:16px;padding:12px 14px;margin:0 0 8px}
 .ct-group b{color:#fff;font-size:14px}
-.ct-must{color:#ff9f0a;font-weight:800}
-.ct-done{color:#30d158;font-weight:800}
-.ct-soft{color:#ffb020;font-weight:800}
-.ct-gap.must{box-shadow:inset 0 0 0 1.5px rgba(255,159,10,.85)}
-.ct-gap.must b{color:#ff9f0a;font-weight:800}
-.ct-gap.done{box-shadow:inset 0 0 0 1.5px rgba(48,209,88,.7)}
-.ct-gap.done b{color:#30d158;font-weight:800}
-.ct-badge{margin-left:6px;font-style:normal;font-size:10px;font-weight:800;line-height:1.4;color:#1a1206;background:#ff9f0a;border-radius:999px;padding:2px 6px;vertical-align:middle}
-.ct-badge.done{background:#30d158;color:#06210f}
-.ct-badge.soft{background:#ffb020;color:#2a1c00}
+.ct-must{color:#e3b34c;font-weight:800}
+.ct-done{color:#3dcc7a;font-weight:800}
+.ct-soft{color:#f0c85a;font-weight:800}
+.ct-gap.must{box-shadow:inset 0 0 0 1.5px rgba(227,179,76,.85)}
+.ct-gap.must b{color:#e3b34c;font-weight:800}
+.ct-gap.done{box-shadow:inset 0 0 0 1.5px rgba(61,204,122,.7)}
+.ct-gap.done b{color:#3dcc7a;font-weight:800}
+.ct-badge{margin-left:6px;font-style:normal;font-size:10px;font-weight:800;line-height:1.4;color:#1a1008;background:#e3b34c;border-radius:999px;padding:2px 6px;vertical-align:middle}
+.ct-badge.done{background:#3dcc7a;color:#06210f}
+.ct-badge.soft{background:#f0c85a;color:#2a1c00}
 .ct-qty{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
 .ct-qty>button{width:32px;height:32px;border-radius:16px;border:1px solid rgba(255,255,255,.16);background:#1c1c1e;color:#fff;font-size:18px;line-height:1}
 .ct-qty>b{min-width:28px;text-align:center;font-variant-numeric:tabular-nums}
 .ct-qchips{display:flex;flex-wrap:wrap;gap:4px}
 .ct-qchips button{min-width:32px;height:28px;padding:0 6px;border-radius:14px;border:1px solid rgba(255,255,255,.14);background:transparent;color:#d1d1d6;font-size:12px}
-.ct-qchips button.on{background:#ff9f0a;color:#1a1206;border-color:#ff9f0a;font-weight:700}
+.ct-qchips button.on{background:#e3b34c;color:#1a1008;border-color:#e3b34c;font-weight:700}
 .ct-rthd{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:36px;margin-top:8px;padding:6px 0 0;background:none;border:none;border-top:1px solid rgba(255,255,255,.08);color:#fff;font-size:14px;font-weight:700;cursor:pointer;text-align:left}
 .ct-mixrow{display:flex;align-items:center;gap:8px;min-height:36px;padding:2px 0;border-top:1px solid rgba(255,255,255,.06)}
 .ct-mixrow>span{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#fff;font-size:14px;font-weight:650}
 .ct-mixrow>b{flex:none;min-width:28px;text-align:center;color:#d1d1d6;font-variant-numeric:tabular-nums}
 .ct-act{flex:none;width:32px;height:32px;border-radius:16px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#fff;font-size:16px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center}
-.ct-act.on{background:#92e82a;border-color:#92e82a;color:#0b0b0b}
+.ct-act.on{background:#e3b34c;border-color:#e3b34c;color:#1a1008}
 .ct-mixadd{display:flex;flex-wrap:wrap;gap:6px;padding-top:8px}
 .ct-wcard{display:flex;flex-direction:column;gap:8px;touch-action:pan-y}
 .ct-wnav{display:grid;grid-template-columns:36px minmax(0,1fr) 36px;align-items:center;gap:4px}
@@ -2057,10 +2091,10 @@ select.ct-mini{width:88px}
 .ct-wrings svg{display:block;width:100%;max-width:44px;height:auto}
 .ct-wrings span{font-size:10px;line-height:1.1;white-space:nowrap}
 .ct-wrings button.future{color:#636366}
-.ct-whint{margin:2px 0 0;color:#ff9f0a;font-size:13px;line-height:1.4}
+.ct-whint{margin:2px 0 0;color:#e3b34c;font-size:13px;line-height:1.4}
 .ct-seg2{display:flex;gap:6px;margin:0 0 8px}
-.ct-seg2 button{height:28px;padding:0 12px;border-radius:14px;border:1px solid rgba(255,255,255,.16);background:transparent;color:#d1d1d6;font-size:12px;font-weight:700;cursor:pointer}
-.ct-seg2 button.on{background:#fff;color:#0b0b0b}
+.ct-seg2 button{height:28px;padding:0 12px;border-radius:14px;border:1px solid rgba(227,179,76,.3);background:transparent;color:#f0d7a8;font-size:12px;font-weight:700;cursor:pointer}
+.ct-seg2 button.on{background:#d4376c;color:#fff;border-color:#d4376c}
 .ct-mcaps{display:flex;flex-wrap:wrap;gap:4px}
 .ct-mcaps button{height:28px;padding:0 8px;border-radius:14px;border:1px solid rgba(255,255,255,.16);background:transparent;color:#d1d1d6;font-size:12px;font-weight:650;cursor:pointer}
 .ct-mcaps button.on{font-weight:800}
@@ -2068,49 +2102,49 @@ select.ct-mini{width:88px}
 .ct-srow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid rgba(255,255,255,.06)}
 .ct-srow .ct-pill{flex:0 1 auto;max-width:70%}
 .ct-qnow{flex:none;min-width:40px;height:32px;padding:0 10px;border-radius:16px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#fff;font-weight:700;font-variant-numeric:tabular-nums;cursor:pointer}
-.ct-qnow.on{border-color:#ff9f0a;color:#ff9f0a}
+.ct-qnow.on{border-color:#e3b34c;color:#e3b34c}
 .ct-srow .ct-qty,.ct-srow .ct-mcaps{flex:1 1 100%}
 .ct-ana{padding:10px 12px;overflow:visible}
 .ct-ana .ct-chead{margin-bottom:8px}
 .ct-ana-side{display:flex;align-items:center;gap:6px;min-width:0}
 .ct-tipwrap{position:relative;display:flex}
 .ct-info{flex:none;width:22px;height:22px;border-radius:11px;border:1px solid rgba(255,255,255,.28);background:transparent;color:#d1d1d6;font-size:13px;font-weight:700;line-height:20px;padding:0;cursor:pointer;touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
-.ct-tip{position:absolute;z-index:40;top:30px;right:0;width:min(280px,calc(100vw - 48px));max-height:46vh;overflow:auto;box-sizing:border-box;padding:10px 12px;border-radius:14px;background:#2c2c2e;border:1px solid rgba(255,255,255,.14);box-shadow:0 12px 28px rgba(0,0,0,.5);text-align:left;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.ct-tip{position:absolute;z-index:40;top:30px;right:0;width:min(280px,calc(100vw - 48px));max-height:46vh;overflow:auto;box-sizing:border-box;padding:10px 12px;border-radius:14px;background:#2a1a22;border:1px solid rgba(227,179,76,.28);box-shadow:0 12px 28px rgba(0,0,0,.5);text-align:left;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .ct-tip b{display:block;margin:0 0 6px;color:#fff;font-size:13px}
 .ct-tip p{margin:0 0 6px;color:#d1d1d6;font-size:12px;line-height:1.45}
 .ct-chips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
-.ct-chip{background:#2c2c2e;border-radius:12px;padding:6px 2px;min-width:0;text-align:center}
-.ct-chip span{display:flex;align-items:center;justify-content:center;gap:2px;color:#8e8e93;font-size:11px;line-height:1.2;white-space:nowrap}
-.ct-chip b{display:block;margin-top:2px;font-size:12px;font-weight:750;letter-spacing:-.3px;color:#f2f3f5;font-variant-numeric:tabular-nums;line-height:1.2;white-space:nowrap}
-.ct-chip.must{box-shadow:inset 0 0 0 1.5px rgba(255,159,10,.85)}
-.ct-chip.must b{color:#ff9f0a}
-.ct-chip.done{box-shadow:inset 0 0 0 1.5px rgba(48,209,88,.7)}
-.ct-chip.done b{color:#30d158}
-.ct-chip.over b{color:#ff453a}
-.ct-chip.near{box-shadow:inset 0 0 0 1px rgba(255,176,32,.45)}
-.ct-chip.near b{color:#ffb020;font-weight:700}
-.ct-floor{display:block;margin-top:1px;font-size:9px;line-height:1.1;color:#ff9f0a;font-weight:700}
-.ct-bi{font-style:normal;font-size:9px;font-weight:800;color:#1a1206;background:#ff9f0a;border-radius:3px;padding:0 2px;line-height:1.35}
+.ct-chip{background:#261820;border-radius:12px;padding:6px 2px;min-width:0;text-align:center}
+.ct-chip span{display:flex;align-items:center;justify-content:center;gap:2px;color:#cbb6c0;font-size:11px;line-height:1.2;white-space:nowrap}
+.ct-chip b{display:block;margin-top:2px;font-size:12px;font-weight:750;letter-spacing:-.3px;color:#f7f1ea;font-variant-numeric:tabular-nums;line-height:1.2;white-space:nowrap}
+.ct-chip.must{box-shadow:inset 0 0 0 1.5px rgba(227,179,76,.85)}
+.ct-chip.must b{color:#e3b34c}
+.ct-chip.done{box-shadow:inset 0 0 0 1.5px rgba(61,204,122,.7)}
+.ct-chip.done b{color:#3dcc7a}
+.ct-chip.over b{color:#ff5c6a}
+.ct-chip.near{box-shadow:inset 0 0 0 1px rgba(227,179,76,.5)}
+.ct-chip.near b{color:#e3b34c;font-weight:700}
+.ct-floor{display:block;margin-top:1px;font-size:9px;line-height:1.1;color:#e3b34c;font-weight:700}
+.ct-bi{font-style:normal;font-size:9px;font-weight:800;color:#1a1008;background:#e3b34c;border-radius:3px;padding:0 2px;line-height:1.35}
 .ct-advice{margin:8px 0 0;font-size:12px;line-height:1.35;color:#8e8e93;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .ct-fatleft{font-size:13px;font-weight:700;font-variant-numeric:tabular-nums}
-.ct-fatleft.ok{color:#d1d1d6}
-.ct-fatleft.low{color:#ff9f0a}
-.ct-fatleft.over{color:#ff453a}
-.ct-nudge{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(86px + env(safe-area-inset-bottom)*0.5);z-index:65;display:flex;align-items:center;gap:12px;width:calc(100vw - 32px);max-width:420px;justify-content:space-between;box-sizing:border-box;padding:12px 12px 12px 16px;border-radius:16px;background:#2c2c2e;border:1px solid rgba(255,255,255,.12);color:#fff;font-size:15px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.ct-fatleft.ok{color:#f0d7a8}
+.ct-fatleft.low{color:#e3b34c}
+.ct-fatleft.over{color:#ff5c6a}
+.ct-nudge{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(86px + env(safe-area-inset-bottom)*0.5);z-index:65;display:flex;align-items:center;gap:12px;width:calc(100vw - 32px);max-width:420px;justify-content:space-between;box-sizing:border-box;padding:12px 12px 12px 16px;border-radius:16px;background:#2a1a22;border:1px solid rgba(227,179,76,.28);color:#fff;font-size:15px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
 .ct-nudge span{flex:1 1 auto;min-width:0;line-height:1.4}
 .ct-nudge button{flex:none;min-height:36px;padding:0 12px;border:none;border-radius:10px;background:rgba(255,255,255,.1);color:#fff;font-size:14px;font-weight:700}
 .ct-st{flex:none;font-size:12px;font-weight:700;border-radius:999px;padding:3px 8px}
-.ct-st.ok{background:rgba(48,209,88,.18);color:#30d158}
-.ct-st.over{background:rgba(255,69,58,.18);color:#ff453a}
-.ct-st.none{background:rgba(255,255,255,.08);color:#aeaeb2}
+.ct-st.ok{background:rgba(61,204,122,.18);color:#3dcc7a}
+.ct-st.over{background:rgba(255,92,106,.18);color:#ff5c6a}
+.ct-st.none{background:rgba(255,255,255,.08);color:#cbb6c0}
 .ct-sc{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;-webkit-overflow-scrolling:touch}
-.ct-sc button,.ct-foods button{flex:0 0 auto;min-height:36px;padding:0 10px;border-radius:999px;border:1px solid #3a3a3c;background:#1c1c1e;color:#f2f3f5;font-size:13px;font-weight:650}
+.ct-sc button,.ct-foods button{flex:0 0 auto;min-height:36px;padding:0 10px;border-radius:999px;border:1px solid rgba(227,179,76,.28);background:#24161c;color:#f7f1ea;font-size:13px;font-weight:650}
 .ct-foods{display:flex;flex-wrap:wrap;gap:6px}
 .ct-chat{display:flex;flex-direction:column;gap:8px;max-height:42vh;overflow-y:auto;padding:2px}
 .ct-bub{max-width:92%;padding:8px 12px;border-radius:16px;font-size:15px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
-.ct-bub.user{align-self:flex-end;background:#0a84ff;color:#fff;border-bottom-right-radius:6px}
-.ct-bub.bot{align-self:flex-start;background:#2c2c2e;color:#f2f3f5;border-bottom-left-radius:6px}
-.ct-pend{border:1px solid rgba(255,159,10,.45);background:rgba(255,159,10,.08);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px}
+.ct-bub.user{align-self:flex-end;background:#d4376c;color:#fff;border-bottom-right-radius:6px}
+.ct-bub.bot{align-self:flex-start;background:#2a1a22;color:#f7f1ea;border-bottom-left-radius:6px}
+.ct-pend{border:1px solid rgba(227,179,76,.45);background:rgba(227,179,76,.08);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px}
 details summary::-webkit-details-marker{display:none}
 `;
 
@@ -2119,10 +2153,10 @@ function ActRings({ tot, tg, streak }: { tot: { k: number; p: number; c: number;
   useEffect(() => { const t = setTimeout(() => setOn(true), 30); return () => clearTimeout(t); }, []);
   const VW = 330, VH = 196, OR = 88, W = 13, cx = 92, cy = 102, LX = 202;
   const rows: [string, string, number, number, string, string, string][] = [
-    ["热量", "kcal", tot.k, tg.kcal, "#ff2d55", "#ff6b2c", "#fa114f"],
-    ["蛋白", "g", tot.p, tg.pMin, "#92e82a", "#4cd964", "#a6ff00"],
-    ["碳水", "g", tot.c, tg.cMin, "#1eeaef", "#0a84ff", "#00d8ff"],
-    ["脂肪", "g", tot.f, tg.f, "#ffd60a", "#ff9f0a", "#ffcc00"]];
+    ["热量", "kcal", tot.k, tg.kcal, "#ff6b93", "#9b2348", "#d4376c"],
+    ["蛋白", "g", tot.p, tg.pMin, "#f0c85a", "#c4922a", "#e3b34c"],
+    ["碳水", "g", tot.c, tg.cMin, "#f0c4ea", "#b46ec0", "#e7b0e4"],
+    ["脂肪", "g", tot.f, tg.f, "#ffb086", "#d4784a", "#ffc4a2"]];
   const over = tot.k > tg.kcal;
   const RR = (i: number) => OR - W / 2 - i * (W + 2);
   return <svg width="100%" viewBox={`0 0 ${VW} ${VH}`} style={{ display: "block", maxWidth: 420, margin: "0 auto" }} role="img" aria-label={`热量 ${Math.round(tot.k)}/${tg.kcal}，蛋白 ${Math.round(tot.p)}/${proteinBand(tg.pMin, tg.pMax)}g，碳水 ${Math.round(tot.c)}/${proteinBand(tg.cMin, tg.cMax)}g，脂肪 ${Math.round(tot.f)}/${tg.f}g`}>
@@ -2154,16 +2188,16 @@ function ActRings({ tot, tg, streak }: { tot: { k: number; p: number; c: number;
         <text x={LX} y={ly} dominantBaseline="central" fontSize={banded ? 10.5 : 11.5} style={{ fontVariantNumeric: "tabular-nums" }}>
           <tspan fill="rgba(255,255,255,.7)">{r[0]}</tspan>
           <tspan dx={4} fill="#fff" fontWeight={700}>{`${Math.round(r[2])}/${mark}${r[1] === "g" ? "g" : ""}`}</tspan>
-          <tspan dx={4} fill={gentle ? "#ffb020" : ov ? "#ff453a" : r[4]} fontWeight={800}>{`${pc}%${ov && !gentle ? "↑" : ""}`}</tspan>
+          <tspan dx={4} fill={gentle ? "#e3b34c" : ov ? "#ff5c6a" : r[4]} fontWeight={800}>{`${pc}%${ov && !gentle ? "↑" : ""}`}</tspan>
         </text>
       </g>;
     })}
-    <text data-testid="left" x={cx} y={cy - 4} textAnchor="middle" dominantBaseline="central" fontSize={24} fontWeight={800} fill={over ? "#ff453a" : "#fff"} style={{ fontVariantNumeric: "tabular-nums" }}>{Math.round(Math.abs(tg.kcal - tot.k))}</text>
-    <text x={cx} y={cy + 15} textAnchor="middle" dominantBaseline="central" fontSize={10} fill={over ? "#ff453a" : "rgba(255,255,255,.6)"}>{over ? "超出 kcal" : "还可以吃"}</text>
+    <text data-testid="left" x={cx} y={cy - 4} textAnchor="middle" dominantBaseline="central" fontSize={24} fontWeight={800} fill={over ? "#ff5c6a" : "#fff"} style={{ fontVariantNumeric: "tabular-nums" }}>{Math.round(Math.abs(tg.kcal - tot.k))}</text>
+    <text x={cx} y={cy + 15} textAnchor="middle" dominantBaseline="central" fontSize={10} fill={over ? "#ff5c6a" : "rgba(255,255,255,.72)"}>{over ? "超出 kcal" : "还可以吃"}</text>
     {streak > 0 && (() => {
       const left = LX, top = 90, bw = 118, bh = 30, bx = (left + VW) / 2 - bw / 2, by = (top + VH) / 2 - bh / 2;
       return <g>
-        <text x={bx + bw / 2} y={by + bh / 2} textAnchor="middle" dominantBaseline="central" fill="#ffb340" style={{ fontVariantNumeric: "tabular-nums" }}>
+        <text x={bx + bw / 2} y={by + bh / 2} textAnchor="middle" dominantBaseline="central" fill="#e3b34c" style={{ fontVariantNumeric: "tabular-nums" }}>
           <tspan fontSize={15} fontWeight={700}>{`连续 ${streak} 天`}</tspan>
           <tspan dx={3} fontSize={18}>🔥</tspan>
         </text>
