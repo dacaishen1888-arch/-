@@ -14,7 +14,7 @@ describe("simple week view", () => {
 
   it("keeps the week summary out of the daily view", () => {
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "📈 数据分析" }));
+    fireEvent.click(screen.getByRole("button", { name: "数据分析" }));
     expect(screen.getByTestId("day-view")).toBeTruthy();
     expect(screen.queryByTestId("week-panel")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "一周" }));

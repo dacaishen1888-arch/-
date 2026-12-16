@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
 import { type ChangeEvent, useRef, Page, Section, Text, Grid, Input, Select, Button, Segmented, Rows, Table, LineChart, MacroBars, WeekBars, Properties, Callout, NumberedList, Toggle, Steps, Floating, Fragment, useGrokTheme, useState, useEffect, useMemo } from "grok/canvas";
 import { MEALS, PROFILE_DEFAULT, QTY_CHIPS, WHEY_DOSE, WHEY_NOTE, WHEY_SCOOP, addDays, addSeparateRoutines, analyzeWindow, applyQty, calcTargets, carbWhy, clampQty, migrateProteinTargets, migrateWheySupplement, dayDiff, dayKindLabel, dayKindOf, dayKindShort, dueReminders, entryFromFood, entryFromSupplement, fatLeftLabel, foodFromEntry as foodFromEntryEx, formatMacro, formatQty, holdPress, isBaseFoodName, isSameFoodName, macroBrief, markReminderSeen, mergeSearchFoods, movingAverage, myFoodLabel, needsTrainCarb, parseWeekPlan, pickReminder, plannedKind, proteinBand, r0, resolveDayKind, scaleEntryGrams, scaleEntryKcal, seenReminders, servingAmount, shanghaiClock, shanghaiToday, spendHint, streakCount, suggestMeal, targetsFor, todayAnalysis, weekBalance, weekday, weekDates, mondayOf, analyzeDates, weeklyDeficit, type Body, type DayKind, type Entry, type Food, type HoldEvent, type HoldState, type Profile, type Reminder, type SavedDayTarget, type WeekPlan, type WeekSlot } from "./logic";
-import { CN_COUNT, CN_FOODS, CN_SOURCE } from "./cnFoods";
+import { CN_COUNT, CN_FOODS } from "./cnFoods";
 import { capturePage, deliverShot } from "./sharePage";
 import { pinyinScore } from "./pinyin";
 import { AiChat } from "./AiChat";
@@ -1194,15 +1194,14 @@ function GroupAvg({ title, g }: { title: string; g: { days: number; k: number; p
 }
 
 function QuickAdd({ entry, onAdd }: { entry: Entry; onAdd: (e: Entry) => void }) {
-  const [g, setG] = useState(entry.grams > 0 ? String(r0(entry.grams)) : "");
-  const add = () => {
-    const grams = parseFloat(g);
-    if (entry.grams > 0 && grams > 0) onAdd(scaleEntryGrams({ ...entry }, grams));
-    else onAdd(entry);
-  };
+  const base = entry.grams > 0 ? entry.grams : 0;
+  const [g, setG] = useState(base);
+  const [edit, setEdit] = useState(false);
+  const add = () => { if (base > 0) onAdd(scaleEntryGrams({ ...entry }, g)); else onAdd(entry); };
   return <div className="ct-quick" data-testid="quick-row">
-    <button type="button" onClick={add}>{`${entry.name}${entry.grams ? ` ${r0(entry.grams)}g` : ""} · ${r0(entry.k)}`}</button>
-    {entry.grams > 0 ? <input aria-label={`${entry.name} 克数`} inputMode="decimal" value={g} onChange={(ev: ChangeEvent<HTMLInputElement>) => setG(ev.target.value.replace(/[^0-9.]/g, ""))} /> : null}
+    <button type="button" onClick={add}>{entry.name}</button>
+    {base > 0 ? <button type="button" className="ct-gbtn" aria-label={`${entry.name} 克数`} aria-expanded={edit} onClick={() => setEdit((v) => !v)}>{r0(g)}g</button> : null}
+    {edit ? <GramPad grams={g} onChange={setG} /> : null}
   </div>;
 }
 
@@ -1225,7 +1224,28 @@ function QtyPicker({ value, onChange, label }: { value: number; onChange: (n: nu
   );
 }
 
-const TABS: { v: string; l: string }[] = [{ v: "log", l: "🔥 今日" }, { v: "trend", l: "📈 数据分析" }];
+const TABS: { v: string; l: string }[] = [{ v: "log", l: "今日" }, { v: "trend", l: "数据分析" }];
+const GRAM_CHIPS = [50, 100, 150, 200, 250, 300];
+
+function TabMark({ kind }: { kind: "today" | "data" }) {
+  const id = kind === "today" ? "ct-tab-today" : "ct-tab-data";
+  return <svg className="ct-tab-svg" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+    <defs><linearGradient id={id} x1="2" y1="2" x2="22" y2="22"><stop offset="0" stopColor="#ff6b93" /><stop offset=".5" stopColor="#d4376c" /><stop offset="1" stopColor="#e3b34c" /></linearGradient></defs>
+    {kind === "today"
+      ? <><circle cx="12" cy="12" r="7.2" fill="none" stroke={`url(#${id})`} strokeWidth="2.2" /><circle cx="12" cy="12" r="3.2" fill="none" stroke={`url(#${id})`} strokeWidth="2.2" /><circle cx="12" cy="12" r="1.2" fill={`url(#${id})`} /></>
+      : <><path d="M4 19.2h16" stroke={`url(#${id})`} strokeWidth="1.8" strokeLinecap="round" /><rect x="5" y="11" width="3.2" height="7" rx="1" fill={`url(#${id})`} /><rect x="10.4" y="7" width="3.2" height="11" rx="1" fill={`url(#${id})`} /><rect x="15.8" y="4" width="3.2" height="14" rx="1" fill={`url(#${id})`} /></>}
+  </svg>;
+}
+
+function GramPad({ grams, onChange }: { grams: number; onChange: (n: number) => void }) {
+  const set = (n: number) => onChange(Math.max(10, Math.round(n)));
+  return <div className="ct-gpad">
+    <button type="button" aria-label="减少克数" onClick={() => set(grams - 25)}>−</button>
+    <b>{r0(grams)}g</b>
+    <button type="button" aria-label="增加克数" onClick={() => set(grams + 25)}>+</button>
+    <div className="ct-gchips">{GRAM_CHIPS.map((c) => <button type="button" key={c} className={r0(grams) === c ? "on" : ""} aria-label={`${c}克`} onClick={() => set(c)}>{c}</button>)}</div>
+  </div>;
+}
 
 export default function App() {
   const th = useGrokTheme();
@@ -1256,7 +1276,11 @@ export default function App() {
   useEffect(() => { setMealEdit(""); }, [date]);
   const [log, setLog] = useState<Record<string, Entry[]>>(() => load<Record<string, Entry[]>>("fl_log", {}));
   const [body, setBody] = useState<Body[]>(() => load<Body[]>("fl_body", []));
-  const [meal, setMeal] = useState<string>("早餐");
+  const [meal, setMeal] = useState<string>(() => {
+    try { const s = sessionStorage.getItem("ct_meal_pick"); if (s && (MEALS as readonly string[]).includes(s)) return s; } catch { /* ignore */ }
+    return suggestMeal(shanghaiClock(new Date()).h);
+  });
+  const pickMeal = (m: string) => { setMeal(m); try { sessionStorage.setItem("ct_meal_pick", m); } catch { /* ignore */ } };
   const [q, setQ] = useState<string>("");
   const [pick, setPick] = useState<string>("");
   const [grams, setGrams] = useState<string>("");
@@ -1274,7 +1298,7 @@ export default function App() {
   const [rtOpen, setRtOpen0] = useState<boolean>(() => { try { return sessionStorage.getItem("ct_rt_open") === "1"; } catch (e) { return false; } });
   const setRtOpen = (v: boolean) => { setRtOpen0(v); try { sessionStorage.setItem("ct_rt_open", v ? "1" : "0"); } catch (e) { /* ignore */ } };
   const [showAi, setShowAi] = useState<boolean>(false);
-  const [recentOpen, setRecentOpen] = useState<boolean>(false);
+  const [recentOpen, setRecentOpen] = useState<boolean>(true);
   const [mineOpen, setMineOpen] = useState<boolean>(false);
   const [myFoods, setMyFoods] = useState<Food[]>(() => load<Food[]>("fl_myfoods", []));
   const [mineUndo, setMineUndo] = useState<{ food: Food; index: number; n: number } | null>(null);
@@ -1373,7 +1397,7 @@ export default function App() {
   const historyEntries = useMemo(() => Object.keys(log).sort().reverse().flatMap((d: string) => [...(log[d] || [])].reverse()), [log]);
   const FOODS: Food[] = useMemo(() => mergeSearchFoods([...BASE, ...CN_LIB], myFoods, historyEntries), [myFoods, historyEntries]);
   const matches = useMemo(() => FOODS.map((f: Food) => ({ f, s: score(f, q) + (f.mine ? 5 : 0) })).filter((x: { f: Food; s: number }) => x.s > 0).sort((a: { f: Food; s: number }, b: { f: Food; s: number }) => b.s - a.s).map((x: { f: Food; s: number }) => x.f), [q, FOODS]);
-  const sel = FOODS.find((f: Food) => f.n === pick) || (q.trim() ? matches[0] : undefined);
+  const sel = pick ? FOODS.find((f: Food) => f.n === pick) : undefined;
   const g = parseFloat(grams) || (sel ? sel.g : 0);
 
   const [aT, setAT] = useState<{ t: string; ids: number[]; n: number } | null>(null);
@@ -1478,7 +1502,7 @@ export default function App() {
   const saveTpl = () => { const n = tplName.trim(); if (!n || !entries.length) { flash("今天还没有记录"); return; } setTpls((T: Record<string, Entry[]>) => ({ ...T, [n]: entries })); flash(`已保存模板“${n}”`); };
   const recent = useMemo(() => { const seen = new Set<string>(); const out: Entry[] = []; Object.keys(log).sort().reverse().forEach((d: string) => [...(log[d] || [])].reverse().forEach((e: Entry) => { if (out.length < 8 && !seen.has(e.name)) { seen.add(e.name); out.push(e); } })); return out; }, [log]);
   const frequent = useMemo(() => { const map = new Map<string, { e: Entry; n: number }>(); Object.keys(log).sort().forEach((d: string) => (log[d] || []).forEach((e: Entry) => { const key = e.name.replace(/\s*×[\d.]+$/, ""); const cur = map.get(key); if (cur) { cur.n += 1; cur.e = e; } else map.set(key, { e, n: 1 }); })); return [...map.values()].filter((x) => x.n >= 2).sort((a, b) => b.n - a.n).slice(0, 8).map((x) => x.e); }, [log]);
-  const [freqOpen, setFreqOpen] = useState<boolean>(false);
+  const [freqOpen, setFreqOpen] = useState<boolean>(true);
   const KEYS = ["fl_profile_v2", "fl_log", "fl_body", "fl_myfoods", "fl_water", "fl_supp", "fl_tpl", "fl_tpl_def", "fl_supp_list", "fl_water_btns", "fl_day_kind", "fl_week_plan"];
   const backupText = () => { const o: Record<string, unknown> = { app: "我的卡路里", v: 3, at: new Date().toISOString() }; KEYS.forEach((k: string) => { o[k] = load<unknown>(k, null); }); return JSON.stringify(o); };
   const doExport = () => { try { const b = new Blob([backupText()], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `我的卡路里备份-${today}.json`; document.body.appendChild(a); a.click(); a.remove(); flash("已导出备份文件"); } catch (e) { flash("下载失败，请用复制文本"); } };
@@ -1675,6 +1699,7 @@ export default function App() {
           <span><b style={{ color: tot.k > tg.kcal ? "#ff5c6a" : "#fff" }}>{r0(tot.k)}</b><span style={{ color: "#a89496" }}>/{tg.kcal} kcal</span></span>
           <span style={{ color: tot.k > tg.kcal ? "#ff5c6a" : "#e3b34c", fontWeight: 700 }}>{tot.k > tg.kcal ? `超 ${r0(tot.k - tg.kcal)}` : `剩 ${r0(tg.kcal - tot.k)}`}</span>
           <span data-must="1" data-done={tot.p >= tg.pMin ? "1" : "0"}><span style={{ color: "#a89496" }}>蛋白 </span><b style={{ color: tot.p > tg.pMax ? "#e3b34c" : tot.p >= tg.pMin ? "#3dcc7a" : "#e3b34c" }}>{r0(tot.p)}</b><span style={{ color: "#a89496" }}>{`/${proteinBand(tg.pMin, tg.pMax)}g`}</span>{tot.p + 1e-6 < tg.pMin ? <em className="ct-badge">必须吃够</em> : tot.p > tg.pMax ? <em className="ct-badge soft">略超</em> : <em className="ct-badge done">已吃够</em>}</span>
+          {aT && <button type="button" className="ct-sbtn" onClick={undoAT}>撤销刚添加的</button>}
           {sess.length > 0 && <button type="button" className="ct-sbtn" aria-expanded={sessOpen} onClick={() => setSessOpen(!sessOpen)}>{`本次 ${sess.length} ${sessOpen ? "▴" : "▾"}`}</button>}
         </div>
         <div className="ct-sbar"><div style={{ width: `${Math.min(100, tot.k / (tg.kcal || 1) * 100)}%`, background: tot.k > tg.kcal ? "#ff5c6a" : "linear-gradient(90deg,#d4376c,#e3b34c)" }} /></div>
@@ -1684,59 +1709,19 @@ export default function App() {
       <Section heading={`添加到 ${meal}`}>
         <button type="button" onClick={() => setTab("log")} aria-label="返回今日" style={{ alignSelf: "flex-start", minHeight: 44, padding: "8px 14px", borderRadius: 12, border: "1px solid #2a2a2a", background: "#1a1a1a", color: "#eee", fontSize: 15, cursor: "pointer" }}>‹ 返回今日</button>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          {MEALS.map((m: string) => <span key={m} style={{ display: "inline-flex", borderRadius: 999, boxShadow: m === meal ? `0 0 0 2px ${MEAL_C[m]}` : `inset 0 0 0 1px ${MEAL_C[m]}55` }}><Btn label={`● ${m}`} variant={m === meal ? "primary" : "quiet"} onClick={() => setMeal(m)} /></span>)}
+          {MEALS.map((m: string) => <span key={m} style={{ display: "inline-flex", borderRadius: 999, boxShadow: m === meal ? `0 0 0 2px ${MEAL_C[m]}` : `inset 0 0 0 1px ${MEAL_C[m]}55` }}><Btn label={m} variant={m === meal ? "primary" : "quiet"} onClick={() => pickMeal(m)} /></span>)}
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
           <div>
             
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <p className="ct-note" data-testid="cn-source">{`成分表 ${CN_COUNT} 种，拼音或中文都能搜。${CN_SOURCE} 菜肴和外卖仍是原来的估算。`}</p>
               <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                                 <div style={{ position: "relative" }}>
                   <input ref={sRef} type="text" value={q} placeholder="如：鸡胸、米饭、黄焖鸡" onChange={(e: ChangeEvent<HTMLInputElement>) => { setQ(e.target.value); setPick(""); }} style={{ height: 44, width: "100%", boxSizing: "border-box", padding: "10px 44px 10px 12px", borderRadius: 10, border: `1px solid ${th.border.default}`, background: th.bg.base, color: th.text.primary, fontSize: 16, fontFamily: th.font.family }} />
                   {q && <button type="button" aria-label="清除" onClick={clearQ} style={{ position: "absolute", right: 4, top: 4, width: 36, height: 36, border: "none", borderRadius: 18, background: th.fill.secondary, color: th.text.secondary, fontSize: 18, cursor: "pointer" }}>×</button>}
                 </div>
               </label>
-              <div style={{ display: "flex", gap: 8 }}><Btn label={bMode ? `完成多选${bSel.length ? `（${bSel.length}）` : ""}` : "☑ 多选"} variant={bMode ? "primary" : "quiet"} onClick={() => { if (bMode) setBSel([]); setBMode(!bMode); }} /></div>
-              {bMode && <div className="ct-batch" style={{ border: `1px solid ${MEAL_C[meal]}66`, background: `${MEAL_C[meal]}12`, borderRadius: 14, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-                <div style={{ color: th.text.secondary, fontSize: 13 }}>{bSel.length ? `已选 ${bSel.length} 样 → ${meal}，可调整数量` : "点选搜索结果或「最近」里的食物，可多选"}</div>
-                {bSel.map((x: BSel) => <div key={x.key} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span style={{ flex: "1 1 auto", color: th.text.primary, fontSize: 14 }}>{x.f ? x.f.n : (x.e as Entry).name}<span style={{ color: th.text.tertiary, fontSize: 12 }}>{` · ${r0(bEntry(x).k)}kcal`}</span></span>
-                  <input type="number" inputMode="decimal" aria-label="数量" value={x.q} onChange={(ev: ChangeEvent<HTMLInputElement>) => { const v = ev.target.value; setBSel((S: BSel[]) => S.map((y: BSel) => y.key === x.key ? { ...y, q: v } : y)); }} style={{ ...inp, flex: "0 0 72px", width: 72, height: 36, minHeight: 36 }} />
-                  <span style={{ color: th.text.tertiary, fontSize: 12, width: 28 }}>{x.f ? (x.f.su || "g") : "份"}</span>
-                  <button type="button" className="ct-ic" aria-label="移除" onClick={() => bTog(x)}>✕</button>
-                </div>)}
-                <Btn label={`添加 ${bSel.length} 样`} variant="primary" full onClick={bCommit} />
-              </div>}
-              <div style={{ display: "flex", gap: 8 }}><Btn label={showAi ? "收起对话" : "💬 对话记饮食 · 拍照 · 扫码"} onClick={() => setShowAi(!showAi)} /></div>
-              <AiChat compact={!showAi} foods={FOODS} date={date} meal={meal} today={today} setDate={setDate} setMeal={setMeal} flash={flash} onRemember={(fs: Food[]) => rememberFoods(fs)} onCommit={(items, when) => { const es = entriesFromPending(items, meal).map((e) => ({ ...e, id: 0 })); rememberFoods(items.map(pendingToFood)); cloneTo(es, when, false); }} />
-              {q.trim() && !pick && matches.length > 0 && (
-                <div style={{ border: `1px solid ${th.border.default}`, borderRadius: 10, maxHeight: "55vh", overflowY: "auto", WebkitOverflowScrolling: "touch" }}>
-                  {matches.slice(0, 30).map((f: Food) => (
-                    <div key={f.n} className="ct-row" data-sel={bHas("f:" + f.n) ? "1" : undefined} onClick={() => { if (bMode) { bTog({ key: "f:" + f.n, f, q: String(f.g) }); return; } const e = entryFromFood(f, f.g, meal); cloneTo([{ ...e, id: 0 }]); clearQ(); }} style={{ minHeight: 44, boxSizing: "border-box", alignItems: "center", padding: "10px 12px", cursor: "pointer", borderBottom: `1px solid ${th.border.subtle}`, color: th.text.primary, fontSize: th.font.body2.fontSize, display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 6 }}>
-                      {bMode && <span aria-hidden style={{ width: 24, height: 24, borderRadius: 12, flex: "0 0 24px", display: "inline-flex", alignItems: "center", justifyContent: "center", background: bHas("f:" + f.n) ? MEAL_C[meal] : "transparent", border: `2px solid ${MEAL_C[meal]}`, color: "#fff", fontSize: 14 }}>{bHas("f:" + f.n) ? "✓" : ""}</span>}<span style={{ flex: "1 1 auto" }}>{f.n}{f.mine ? " ·我的" : ""}<br /><span style={{ color: th.text.tertiary, fontSize: 13 }}>{f.su ? `每${f.su} ` : "每100g "}{f.k}kcal · P{f.p} C{f.c} F{f.f}</span></span>
-                      <button type="button" aria-label="调整克数" className="ct-ic" onClick={(ev: { stopPropagation: () => void }) => { ev.stopPropagation(); setPick(f.n); setQ(f.n); setGrams(""); }}>✎</button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {q.trim() && matches.length === 0 && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  <Text>{`没找到“${q.trim()}”。可换个关键词（如“蛋糕”“奶茶”“外卖”“火锅”），或添加为自定义食物并保存到我的食物。`}</Text>
-                  <Btn label={`把“${q.trim()}”添加为自定义食物`} onClick={() => setCu({ ...cu, n: q.trim() })} />
-                </div>
-              )}
-              {sel && <NI label={sel.su ? `${sel.su}数（默认 ${sel.g}${sel.su}）` : `克数（默认 ${sel.g}g，${sel.u}）`} type="number" value={grams} onChange={(v: string) => setGrams(v)} placeholder={String(sel.g)} />}
-              {sel && sel.su && <Text>{sel.u}</Text>}
-              {sel && <Text>{`${amt} = ${r0(sel.k * mult)} kcal · 蛋白 ${(sel.p * mult).toFixed(1)}g · 碳水 ${(sel.c * mult).toFixed(1)}g · 脂肪 ${(sel.f * mult).toFixed(1)}g`}</Text>}
-              {sel && <Btn label={`加入${meal}`} variant="primary" onClick={addFood} />}
 {!q.trim() && <Fragment>
-            {myFoods.length > 0 && <div>
-              <button type="button" data-testid="mine-toggle" aria-expanded={mineOpen} onClick={() => setMineOpen(!mineOpen)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", minHeight: 44, padding: 0, background: "none", border: "none", color: "#fff", fontSize: 15, fontWeight: 600, cursor: "pointer", textAlign: "left" }}><span>{`我的食物 (${myFoods.length})`}</span><span className="ct-chev" style={{ transform: mineOpen ? "rotate(90deg)" : "none" }}>›</span></button>
-              {mineOpen && <div data-testid="mine-list" style={{ display: "flex", flexWrap: "wrap", gap: 8, maxHeight: "32vh", overflowY: "auto", marginTop: 8 }}>
-                {myFoods.map((f: Food) => <div key={f.n} className="ct-mine" data-protein={formatMacro(servingAmount(f, "p"))}><Btn label={`${bMode ? (bHas("f:" + f.n) ? "✓ " : "○ ") : ""}${myFoodLabel(f)}`} variant={bMode && bHas("f:" + f.n) ? "primary" : undefined} onClick={() => { if (bMode) { bTog({ key: "f:" + f.n, f, q: String(f.g) }); return; } const e = entryFromFood(f, f.g, meal); cloneTo([{ ...e, id: 0 }]); flash(`已加入 ${f.n}`); }} /><button type="button" className="ct-del" aria-label={`删除 ${f.n}`} onClick={() => removeMyFood(f)}>🗑</button></div>)}
-              </div>}
-            </div>}
             {frequent.length > 0 && <div>
               <button type="button" data-testid="frequent-toggle" aria-expanded={freqOpen} onClick={() => setFreqOpen(!freqOpen)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", minHeight: 44, padding: 0, background: "none", border: "none", color: "#fff", fontSize: 15, fontWeight: 600, cursor: "pointer", textAlign: "left" }}><span>{`常吃 (${frequent.length})`}</span><span className="ct-chev" style={{ transform: freqOpen ? "rotate(90deg)" : "none" }}>›</span></button>
               {freqOpen && <div data-testid="frequent-list" style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>{frequent.map((e: Entry) => <QuickAdd key={e.name} entry={e} onAdd={(row: Entry) => { addEntry({ meal, name: row.name, grams: row.grams, k: row.k, p: row.p, c: row.c, f: row.f }); flash(`已加入 ${row.name}`); }} />)}</div>}
@@ -1747,7 +1732,45 @@ export default function App() {
                 {recent.map((e: Entry) => <QuickAdd key={e.name} entry={e} onAdd={(row: Entry) => { if (bMode) { bTog({ key: "r:" + e.name, e, q: "1" }); return; } addEntry({ meal, name: row.name, grams: row.grams, k: row.k, p: row.p, c: row.c, f: row.f }); flash(`已加入 ${row.name}`); }} />)}
               </div>}
             </div>}
+            {myFoods.length > 0 && <div>
+              <button type="button" data-testid="mine-toggle" aria-expanded={mineOpen} onClick={() => setMineOpen(!mineOpen)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", minHeight: 44, padding: 0, background: "none", border: "none", color: "#fff", fontSize: 15, fontWeight: 600, cursor: "pointer", textAlign: "left" }}><span>{`我的食物 (${myFoods.length})`}</span><span className="ct-chev" style={{ transform: mineOpen ? "rotate(90deg)" : "none" }}>›</span></button>
+              {mineOpen && <div data-testid="mine-list" style={{ display: "flex", flexWrap: "wrap", gap: 8, maxHeight: "32vh", overflowY: "auto", marginTop: 8 }}>
+                {myFoods.map((f: Food) => <div key={f.n} className="ct-mine" data-protein={formatMacro(servingAmount(f, "p"))}><Btn label={`${bMode ? (bHas("f:" + f.n) ? "✓ " : "○ ") : ""}${myFoodLabel(f)}`} variant={bMode && bHas("f:" + f.n) ? "primary" : undefined} onClick={() => { if (bMode) { bTog({ key: "f:" + f.n, f, q: String(f.g) }); return; } const e = entryFromFood(f, f.g, meal); cloneTo([{ ...e, id: 0 }]); flash(`已加入 ${f.n}`); }} /><button type="button" className="ct-del" aria-label={`删除 ${f.n}`} onClick={() => removeMyFood(f)}>🗑</button></div>)}
+              </div>}
+            </div>}
           </Fragment>}
+              <div style={{ display: "flex", gap: 8 }}><Btn label={showAi ? "收起文字" : "文字记录"} onClick={() => setShowAi(!showAi)} /></div>
+              <AiChat slim compact={!showAi} foods={FOODS} date={date} meal={meal} today={today} setDate={setDate} setMeal={pickMeal} flash={flash} onRemember={(fs: Food[]) => rememberFoods(fs)} onCommit={(items, when) => { const es = entriesFromPending(items, meal).map((e) => ({ ...e, id: 0 })); rememberFoods(items.map(pendingToFood)); cloneTo(es, when, false); }} />
+              {bMode && <div className="ct-batch" style={{ border: `1px solid ${MEAL_C[meal]}66`, background: `${MEAL_C[meal]}12`, borderRadius: 14, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{ color: th.text.secondary, fontSize: 13 }}>{bSel.length ? `已选 ${bSel.length} 样 → ${meal}，可调整数量` : "点选搜索结果或「最近」里的食物，可多选"}</div>
+                {bSel.map((x: BSel) => <div key={x.key} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span style={{ flex: "1 1 auto", color: th.text.primary, fontSize: 14 }}>{x.f ? x.f.n : (x.e as Entry).name}<span style={{ color: th.text.tertiary, fontSize: 12 }}>{` · ${r0(bEntry(x).k)}kcal`}</span></span>
+                  <input type="number" inputMode="decimal" aria-label="数量" value={x.q} onChange={(ev: ChangeEvent<HTMLInputElement>) => { const v = ev.target.value; setBSel((S: BSel[]) => S.map((y: BSel) => y.key === x.key ? { ...y, q: v } : y)); }} style={{ ...inp, flex: "0 0 72px", width: 72, height: 36, minHeight: 36 }} />
+                  <span style={{ color: th.text.tertiary, fontSize: 12, width: 28 }}>{x.f ? (x.f.su || "g") : "份"}</span>
+                  <button type="button" className="ct-ic" aria-label="移除" onClick={() => bTog(x)}>✕</button>
+                </div>)}
+                <Btn label={`添加 ${bSel.length} 样`} variant="primary" full onClick={bCommit} />
+              </div>}
+              {q.trim() && !pick && matches.length > 0 && (
+                <div style={{ border: `1px solid ${th.border.default}`, borderRadius: 10, maxHeight: "55vh", overflowY: "auto", WebkitOverflowScrolling: "touch" }}>
+                  {matches.slice(0, 30).map((f: Food) => (
+                    <div key={f.n} className="ct-row" data-sel={bHas("f:" + f.n) ? "1" : undefined} onClick={() => { if (bMode) { bTog({ key: "f:" + f.n, f, q: String(f.g) }); return; } const e = entryFromFood(f, f.g, meal); cloneTo([{ ...e, id: 0 }]); clearQ(); }} style={{ minHeight: 44, boxSizing: "border-box", alignItems: "center", padding: "10px 12px", cursor: "pointer", borderBottom: `1px solid ${th.border.subtle}`, color: th.text.primary, fontSize: th.font.body2.fontSize, display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 6 }}>
+                      {bMode && <span aria-hidden style={{ width: 24, height: 24, borderRadius: 12, flex: "0 0 24px", display: "inline-flex", alignItems: "center", justifyContent: "center", background: bHas("f:" + f.n) ? MEAL_C[meal] : "transparent", border: `2px solid ${MEAL_C[meal]}`, color: "#fff", fontSize: 14 }}>{bHas("f:" + f.n) ? "✓" : ""}</span>}<span style={{ flex: "1 1 auto" }}>{f.n}{f.mine ? " ·我的" : ""}<br /><span style={{ color: th.text.tertiary, fontSize: 13 }}>{f.su ? `每${f.su} ` : "每100g "}{f.k}kcal · P{f.p} C{f.c} F{f.f}</span></span>
+                      <button type="button" aria-label="调整克数" className="ct-ic" onClick={(ev: { stopPropagation: () => void }) => { ev.stopPropagation(); setPick(f.n); setGrams(String(f.g)); }}>✎</button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {q.trim() && matches.length === 0 && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <Text>{`没找到“${q.trim()}”。可改个词，或加为自定义食物。`}</Text>
+                  <Btn label={`把“${q.trim()}”添加为自定义食物`} onClick={() => setCu({ ...cu, n: q.trim() })} />
+                </div>
+              )}
+              {sel && <GramPad grams={parseFloat(grams) || sel.g} onChange={(n: number) => setGrams(String(n))} />}
+              {sel && <Text>{`${amt} · ${r0(sel.k * mult)} kcal`}</Text>}
+              {sel && <Btn label={`按 ${amt} 加入${meal}`} variant="primary" onClick={addFood} />}
+              <p className="ct-note" data-testid="cn-source">{`成分表 ${CN_COUNT} 种，拼音或中文都能搜。`}</p>
             </div>
           </div>
           {tray.length > 0 && <div style={{ border: `1px solid ${th.border.strong}`, borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
@@ -1761,7 +1784,8 @@ export default function App() {
               </div>); })}
             <Btn label={`全部添加（${r0(tray.reduce((a: number, t: { id: number; n: string; g: string; meal: string; x?: Food }) => { const f = t.x || FOODS.find((x: Food) => x.n === t.n); return a + (f ? entryFromFood(f, parseFloat(t.g) || f.g, t.meal).k : 0); }, 0))} kcal）`} variant="primary" full onClick={commitTray} />
           </div>}
-          <details className="ct-more"><summary>更多：批量文本 · 自定义食物</summary>
+          <details className="ct-more"><summary>更多：多选 · 批量 · 自定义</summary>
+              <div style={{ display: "flex", gap: 8 }}><Btn label={bMode ? `完成多选${bSel.length ? `（${bSel.length}）` : ""}` : "多选"} variant={bMode ? "primary" : "quiet"} onClick={() => { if (bMode) setBSel([]); setBMode(!bMode); }} /></div>
               <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
                 <NI label="批量文本（如：米饭150 鸡胸200 西兰花200）" value={batch} onChange={(v: string) => setBatch(v)} placeholder="名称+克数，用空格分隔" />
                 <Btn label="解析到待添加" onClick={parseBatch} />
@@ -2064,7 +2088,7 @@ export default function App() {
         <div className="ct-hump" aria-hidden="true" /><svg className="ct-hump-line" width="188" height="20" viewBox="0 0 188 20" aria-hidden="true"><path d="M0 19.5 C30 19.5 52 18 69.3 10.8 A35 35 0 0 1 118.7 10.8 C136 18 158 19.5 188 19.5" fill="none" stroke="rgba(255,255,255,.12)" strokeWidth="1" /></svg>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 64px 1fr", gap: 4, width: "100%", alignItems: "center" }}>
           {[TABS[0], null, TABS[1]].map((t: { v: string; l: string } | null, i: number) => t === null ? <div key="fab" style={{ display: "flex", justifyContent: "center", alignItems: "center" }}><button type="button" className="ct-cfab" aria-label="添加食物" onClick={() => { setTab("add"); window.scrollTo(0, 0); }}><svg width="24" height="24" viewBox="0 0 30 30" aria-hidden="true"><path d="M15 4v22M4 15h22" stroke="#f6e7c1" strokeWidth="4.4" strokeLinecap="round" /></svg></button></div> : (
-            <button key={t.v} type="button" className={`ct-tab${tab === t.v ? " on" : ""}`} aria-current={tab === t.v ? "page" : undefined} onClick={() => { setTab(t.v); window.scrollTo(0, 0); }}><span className="ct-tab-i">{t.l.split(" ")[0]}</span><span>{t.l.split(" ").slice(1).join(" ")}</span></button>
+            <button key={t.v} type="button" className={`ct-tab${tab === t.v ? " on" : ""}`} aria-label={t.l} aria-current={tab === t.v ? "page" : undefined} onClick={() => { setTab(t.v); window.scrollTo(0, 0); }}><span className="ct-tab-i"><TabMark kind={t.v === "log" ? "today" : "data"} /></span><span>{t.l}</span></button>
           ))}
         </div>
         </nav>, document.body)}
@@ -2131,7 +2155,7 @@ button:active,.ct-row:active{transform:scale(.97);opacity:.85}
 .ct-tabbar::before{content:none;display:none}
 .ct-hump{display:none}
 .ct-hump-line{display:none}
-.ct-tab{min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:none;background:transparent;color:rgba(246,231,214,.62);font-size:11px;font-weight:500;cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent;border-radius:22px;padding:4px 6px}.ct-tab-i{font-size:20px;line-height:1;filter:grayscale(.4);opacity:.75}.ct-tab.on{color:#f6e7c1;font-weight:700;background:rgba(212,55,108,.34)}.ct-tab.on .ct-tab-i{filter:none;opacity:1}
+.ct-tab{min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:none;background:transparent;color:rgba(246,231,214,.62);font-size:11px;font-weight:500;cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent;border-radius:22px;padding:4px 6px}.ct-tab-i{display:flex;line-height:0;opacity:.72}.ct-tab.on{color:#f6e7c1;font-weight:700;background:rgba(212,55,108,.34)}.ct-tab.on .ct-tab-i{opacity:1}.ct-tab-svg{display:block}
 .ct-tb{flex:none;width:44px;height:44px;border-radius:12px;border:1px solid rgba(227,179,76,.28);background:#24161c;color:#fff;font-size:18px;cursor:pointer;touch-action:manipulation}.ct-tb-del{border-color:#7a3040;background:#3a1822}
 .ct-tabbar::after{content:none;display:none}
 .ct-cfab{position:relative;left:auto;top:auto;transform:none;z-index:2;width:52px;height:52px;margin:0 auto;border-radius:26px;display:flex;align-items:center;justify-content:center;padding:0;border:1.5px solid #e3b34c;background:linear-gradient(145deg,#e85a86,#7a1d45);color:#f6e7c1;font-size:28px;font-weight:800;line-height:1;box-shadow:0 4px 16px rgba(212,55,108,.45);cursor:pointer;touch-action:manipulation}.ct-cfab:active{transform:scale(.94)}
@@ -2300,9 +2324,15 @@ select.ct-mini{width:88px}
 .ct-sum-row b{display:block;margin-top:2px;color:#f7f1ea;font-size:13px;font-weight:750;font-variant-numeric:tabular-nums}
 .ct-sum-row .hit b{color:#3dcc7a}
 .ct-planlink{align-self:flex-start;min-height:32px;padding:0 10px;border:none;border-radius:16px;background:rgba(227,179,76,.16);color:#e3b34c;font-size:13px;font-weight:700;cursor:pointer}
-.ct-quick{display:flex;align-items:center;gap:6px}
-.ct-quick>button{flex:1 1 auto;min-width:0;min-height:40px;padding:6px 10px;border-radius:12px;border:1px solid rgba(227,179,76,.28);background:#24161c;color:#f7f1ea;font-size:13px;text-align:left;cursor:pointer}
-.ct-quick>input{flex:0 0 72px;height:40px;box-sizing:border-box;border-radius:10px;border:1px solid rgba(227,179,76,.28);background:#140c10;color:#fff;font-size:15px;padding:0 8px}
+.ct-quick{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.ct-quick>button:first-child{flex:1 1 auto;min-width:0;min-height:44px;padding:6px 10px;border-radius:12px;border:1px solid rgba(227,179,76,.28);background:#24161c;color:#f7f1ea;font-size:15px;text-align:left;cursor:pointer}
+.ct-gbtn{flex:0 0 auto;min-width:64px;min-height:44px;border-radius:12px;border:1px solid rgba(227,179,76,.35);background:#140c10;color:#e3b34c;font-weight:700;font-size:14px}
+.ct-gpad{display:flex;flex-wrap:wrap;align-items:center;gap:6px;width:100%}
+.ct-gpad>button{width:44px;height:44px;border-radius:12px;border:1px solid rgba(227,179,76,.35);background:#24161c;color:#fff;font-size:22px}
+.ct-gpad>b{min-width:64px;text-align:center;color:#fff;font-variant-numeric:tabular-nums}
+.ct-gchips{display:flex;flex-wrap:wrap;gap:6px;width:100%}
+.ct-gchips button{min-height:36px;padding:0 10px;border-radius:18px;border:1px solid rgba(255,255,255,.14);background:transparent;color:#f0d7a8;font-weight:700}
+.ct-gchips button.on{background:#d4376c;border-color:#d4376c;color:#fff}
 .ct-prow{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid rgba(255,255,255,.08)}
 .ct-prow-h{display:flex;align-items:center;gap:8px}
 .ct-prow-h b{color:#fff;font-size:16px}
@@ -2336,6 +2366,7 @@ function ActRings({ tot, tg, streak }: { tot: { k: number; p: number; c: number;
     ["蛋白", "g", tot.p, tg.pMin, "#f0c85a", "#c4922a", "#e3b34c"],
     ["碳水", "g", tot.c, tg.cMin, "#f0c4ea", "#b46ec0", "#e7b0e4"],
     ["脂肪", "g", tot.f, tg.f, "#ffb086", "#d4784a", "#ffc4a2"]];
+    const over = tot.k > tg.kcal;
     const RR = (i: number) => OR - W / 2 - i * (W + 2);
   return <svg width="100%" viewBox={`0 0 ${VW} ${VH}`} style={{ display: "block", maxWidth: 420, margin: "0 auto" }} role="img" aria-label={`热量 ${Math.round(tot.k)}/${tg.kcal}，蛋白 ${Math.round(tot.p)}/${proteinBand(tg.pMin, tg.pMax)}g，碳水 ${Math.round(tot.c)}/${proteinBand(tg.cMin, tg.cMax)}g，脂肪 ${Math.round(tot.f)}/${tg.f}g`}>
     <defs>
@@ -2370,6 +2401,8 @@ function ActRings({ tot, tg, streak }: { tot: { k: number; p: number; c: number;
         </text>
       </g>;
     })}
+    <text data-testid="left" x={cx} y={cy - 4} textAnchor="middle" dominantBaseline="central" fontSize={24} fontWeight={800} fill={over ? "#ff5c6a" : "#fff"} style={{ fontVariantNumeric: "tabular-nums" }}>{Math.round(Math.abs(tg.kcal - tot.k))}</text>
+    <text x={cx} y={cy + 15} textAnchor="middle" dominantBaseline="central" fontSize={10} fill={over ? "#ff5c6a" : "rgba(255,255,255,.72)"}>{over ? "超出 kcal" : "还可以吃"}</text>
     {streak > 0 && (() => {
       const left = LX, top = 90, bw = 118, bh = 30, bx = (left + VW) / 2 - bw / 2, by = (top + VH) / 2 - bh / 2;
       return <g>
