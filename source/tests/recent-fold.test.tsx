@@ -20,18 +20,16 @@ describe("最近添加", () => {
     }));
   });
 
-  it("starts collapsed and still finds history, library foods, and the scoop serving", () => {
+  it("shows recent foods immediately and keeps my foods folded", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "添加食物" }));
     const mine = screen.getByTestId("mine-toggle");
     const recent = screen.getByTestId("recent-toggle");
     expect(mine.getAttribute("aria-expanded")).toBe("false");
-    expect(recent.getAttribute("aria-expanded")).toBe("false");
+    expect(recent.getAttribute("aria-expanded")).toBe("true");
     expect(screen.queryByTestId("mine-list")).toBeNull();
-    expect(screen.queryByTestId("recent-list")).toBeNull();
-    expect(screen.queryByText(/回填酸奶/)).toBeNull();
-    fireEvent.click(recent);
     expect(screen.getByTestId("recent-list").textContent).toContain("公司食堂套餐");
+    expect(screen.queryByText(/回填酸奶/)).toBeNull();
     fireEvent.click(recent);
     expect(screen.queryByTestId("recent-list")).toBeNull();
     fireEvent.click(mine);

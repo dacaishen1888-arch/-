@@ -53,7 +53,7 @@ function answerKnown(text: string): string {
   return `${food.name}大约每100g ${Math.round(food.k)} kcal，蛋白 ${food.p}g、碳水 ${food.c}g、脂肪 ${food.f}g。这是内置估算，没有写入饮食记录。`;
 }
 
-export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, onRemember, compact = false, foods = [] }: {
+export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, onRemember, compact = false, slim = false, foods = [] }: {
   date: string;
   meal: string;
   today: string;
@@ -63,6 +63,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   onCommit: (items: PendingFood[], when: string) => void;
   onRemember: (foods: BarFood[]) => void;
   compact?: boolean;
+  slim?: boolean;
   foods?: readonly Food[];
 }) {
   const [messages, setMessages] = useState<Msg[]>([]);
@@ -268,15 +269,15 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
         <label style={lab}>拍照<input data-testid="photo-camera" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>
         <label style={{ ...lab, background: "#24161c" }}>从相册选<input data-testid="photo-album" type="file" accept="image/*" style={{ display: "none" }} onChange={photoPick} /></label>
       </div>
-      <div data-testid="portion-bar" className="ct-sc" aria-label="份量快捷">
+      {!slim && <div data-testid="portion-bar" className="ct-sc" aria-label="份量快捷">
         {SHORTCUTS.map((s) => <button type="button" key={s.id} data-testid={`sc-${s.id}`} onClick={() => { const hit = hitFromShortcut(s.id); if (!hit) return; setPending((ps) => addLocalHit(ps, { ...hit, meal })); }}>{s.label}</button>)}
-      </div>
-      <div>
+      </div>}
+      {!slim && <div>
         <button type="button" data-testid="common-toggle" aria-expanded={foodsOpen} onClick={() => setFoodsOpen(!foodsOpen)} style={{ minHeight: 36, padding: 0, border: "none", background: "none", color: "#8e8e93", fontSize: 13 }}>{foodsOpen ? "收起常见食物" : "常见食物"}</button>
         {foodsOpen && <div data-testid="common-foods" className="ct-foods" style={{ marginTop: 6 }}>{COMMON_FOODS.map((f) => <button type="button" key={f.name} onClick={() => { const hit = hitFromShortcut(SHORTCUTS.find((s) => s.food === f.name)?.id || "") || { name: f.name, grams: f.grams, kcal: f.k * f.grams / 100, protein: f.p * f.grams / 100, carbs: f.c * f.grams / 100, fat: f.f * f.grams / 100 }; setPending((ps) => addLocalHit(ps, { ...hit, meal })); }}>{`${f.portion}${f.aliases[0]}`}</button>)}</div>}
-      </div>
-      {!compact && <div style={{ color: "#fff", fontWeight: 700 }}>对话记录 · 多种食物</div>}
-      {!compact && <div style={{ color: "#8e8e93", fontSize: 13, lineHeight: 1.5 }}>先聊天整理，数字是估算。点「确认添加」才会写入 {date}{date === today ? "（今天）" : ""}，而且只写一次。问营养问题不会记成食物。</div>}
+      </div>}
+      {!compact && !slim && <div style={{ color: "#fff", fontWeight: 700 }}>对话记录 · 多种食物</div>}
+      {!compact && !slim && <div style={{ color: "#8e8e93", fontSize: 13, lineHeight: 1.5 }}>先聊天整理，数字是估算。点「确认添加」才会写入 {date}{date === today ? "（今天）" : ""}，而且只写一次。问营养问题不会记成食物。</div>}
       {!compact && <div ref={box} className="ct-chat" role="log" aria-live="polite">
         {messages.length === 0 && <div className="ct-bub bot">可以说「早餐吃了米饭200克、两个鸡蛋」，接着「米饭改成150克」或「再加两个鸡蛋」。也可以问「鸡胸肉热量高吗」。</div>}
         {messages.map((m) => <div key={m.id} className={`ct-bub ${m.role === "user" ? "user" : "bot"}`}>{m.text}</div>)}
