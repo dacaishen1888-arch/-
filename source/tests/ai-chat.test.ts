@@ -16,7 +16,7 @@ describe("chat turns do not write food by themselves", () => {
     expect(msgs.filter((m) => m.role !== "system")).toHaveLength(3);
     const long = Array.from({ length: 8 }, (_, i) => ({ role: "user" as const, content: `h${i}` }));
     expect(buildChatMessages([], long, "再加鸡蛋").filter((m) => m.role === "user")).toHaveLength(7);
-    expect(Object.keys(chatRequestBody("glm-4-flash", msgs)).sort()).toEqual(["messages", "model", "temperature"]);
+    expect(Object.keys(chatRequestBody("glm-4.7-flash", msgs)).sort()).toEqual(["max_tokens", "messages", "model", "temperature", "thinking"]);
   });
   it("turns a nutrition question into chat even if the model returns foods", () => {
     const prev = [rice()];
@@ -170,7 +170,8 @@ describe("callAiRaw", () => {
     const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body));
       expect(JSON.stringify(body)).not.toContain("test-key");
-      expect(Object.keys(body).sort()).toEqual(["messages", "model", "temperature"]);
+      expect(body.thinking).toEqual({ type: "disabled" });
+      expect(body.model).toBe("glm-4.7-flash");
       expect((init.headers as Record<string, string>).Authorization).toBe("Bearer test-key");
       return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "{\"intent\":\"chat\",\"reply\":\"ok\",\"pending\":null}" } }] }) };
     });

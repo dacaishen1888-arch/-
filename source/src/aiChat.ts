@@ -9,7 +9,10 @@ const RETIRED_MODEL: Record<string, string> = { "glm-4-flash": "glm-4.7-flash", 
 export function normalizeAi(cfg: AiCfg): AiCfg {
   const tm = RETIRED_MODEL[cfg.tm] || cfg.tm || AI_DEF.tm;
   const vm = RETIRED_MODEL[cfg.vm] || cfg.vm || AI_DEF.vm;
-  return { ...cfg, base: (cfg.base || AI_DEF.base).replace(/\/+$/, ""), tm, vm };
+  let base = (cfg.base || AI_DEF.base).trim().replace(/\/+$/, "");
+  base = base.replace(/\/chat\/completions$/i, "");
+  if (!/^https?:\/\//i.test(base)) base = AI_DEF.base;
+  return { ...cfg, base, tm, vm };
 }
 export const MEAL_SET = new Set(["早餐", "训练后", "午餐", "晚餐", "加餐"]);
 
@@ -362,18 +365,42 @@ function applyPortions(pending: PendingFood[], userText: string, reply: string):
   return { pending: next, applied };
 }
 
+function jsonCandidates(s: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const open = s[i];
+    if (open !== "{" && open !== "[") continue;
+    const close = open === "{" ? "}" : "]";
+    let depth = 0;
+    for (let j = i; j < s.length; j++) {
+      if (s[j] === open) depth++;
+      else if (s[j] === close) {
+        depth--;
+        if (depth === 0) { out.push(s.slice(i, j + 1)); break; }
+      }
+    }
+  }
+  return out;
+}
+
 function parseLoose(raw: string): unknown {
-  let s = String(raw || "").replace(/```(?:json)?/gi, "").replace(/[“”]/g, "\"").trim();
-  const a = s.indexOf("{"), b = s.lastIndexOf("}");
-  const c = s.indexOf("["), d = s.lastIndexOf("]");
-  if (a >= 0 && b > a && (c < 0 || a < c)) s = s.slice(a, b + 1);
-  else if (c >= 0 && d > c) s = s.slice(c, d + 1);
-  else throw new Error("AI返回内容无法解析");
-  s = s.replace(/,\s*([}\]])/g, "$1");
-  try { return JSON.parse(s); }
-  catch { /* trailing commas already removed; try quoted keys */ }
-  try { return JSON.parse(s.replace(/([{,]\s*)([A-Za-z_\u4e00-\u9fff][\w\u4e00-\u9fff]*)\s*:/g, "$1\"$2\":")); }
-  catch { throw new Error("AI返回内容无法解析"); }
+  const s = String(raw || "").replace(/```(?:json)?/gi, "").replace(/[“”]/g, "\"").trim();
+  const chunks = jsonCandidates(s);
+  if (!chunks.length) throw new Error("AI返回内容无法解析");
+  let fallback: unknown = null;
+  for (const chunk of chunks) {
+    const cleaned = chunk.replace(/,\s*([}\]])/g, "$1");
+    let value: unknown;
+    try { value = JSON.parse(cleaned); }
+    catch {
+      try { value = JSON.parse(cleaned.replace(/([{,]\s*)([A-Za-z_\u4e00-\u9fff][\w\u4e00-\u9fff]*)\s*:/g, "$1\"$2\":")); }
+      catch { continue; }
+    }
+    if (value && typeof value === "object" && !Array.isArray(value) && ("intent" in value || "items" in value || "pending" in value || "kind" in value || "reply" in value)) return value;
+    fallback = fallback ?? value;
+  }
+  if (fallback != null) return fallback;
+  throw new Error("AI返回内容无法解析");
 }
 
 function rowName(x: Record<string, unknown>): string {
@@ -636,17 +663,23 @@ export function buildChatMessages(pending: PendingFood[], history: ChatMsg[], us
 }
 
 export function chatRequestBody(model: string, messages: { role: string; content: unknown }[]) {
-  return { model, temperature: 0.2, messages };
+  return { model, temperature: 0.2, max_tokens: 2048, thinking: { type: "disabled" as const }, messages };
 }
 
-export function explainAiFailure(status: number, body: string): string {
+export function explainAiFailure(status: number, body: string, key = ""): string {
+  let code = "";
   let msg = "";
-  try { msg = String(JSON.parse(body)?.error?.message || ""); } catch { msg = body.slice(0, 180); }
-  if (status === 401 || status === 403) return "API Key 无效或已过期。请到设置里重新填写，Key 只保存在本机。";
-  if (status === 429 || /余额|额度|欠费|quota|insufficient/i.test(msg)) return "智谱额度用完或请求太频繁。免费模型也有每日上限，稍后再试。文字记录可以先用内置食物表。";
-  if (/模型不存在|model.*not|unknown model|1211/i.test(msg)) return "这个模型名已经不可用。文字请用免费的 glm-4.7-flash，拍照请用免费的 glm-4.6v-flash。";
-  if (status >= 500) return `智谱服务暂时出错（${status}）。请稍后再试，文字记录可以先用内置食物表。`;
-  return msg ? `智谱没有完成这次请求（${status}）：${msg}` : `智谱服务出错（${status}）`;
+  try {
+    const err = JSON.parse(body)?.error;
+    code = err?.code != null ? String(err.code) : "";
+    msg = String(err?.message || "");
+  } catch { msg = body.replace(/\s+/g, " ").trim().slice(0, 180); }
+  const secret = key.trim();
+  if (secret) msg = msg.split(secret).join("（Key 已隐藏）");
+  const head = code && code !== String(status) ? `智谱返回 HTTP ${status}（错误码 ${code}）` : `智谱返回 HTTP ${status}`;
+  const hint = code === "1003" ? " 本应用把 API Key 直接放在 Bearer 里，不另行签 JWT。请到智谱控制台复制一把新的 API Key。" : "";
+  const modelHint = /模型不存在|1211|unknown model/i.test(`${code} ${msg}`) ? " 文字请用 glm-4.7-flash，拍照请用 glm-4.6v-flash。" : "";
+  return `${head}${msg ? `：${msg}` : ""}${hint}${modelHint}`;
 }
 
 function contentText(content: unknown): string {
@@ -660,7 +693,7 @@ export async function callAiRaw(cfg: AiCfg, messages: { role: string; content: u
   if (!ready.key || !ready.key.trim()) throw new Error("还没有设置智谱 API Key。请到右上角设置填写，Key 只保存在本机。");
   const model = (modelName || (opts?.vision ? ready.vm : ready.tm) || AI_DEF.tm).trim();
   const useModel = RETIRED_MODEL[model] || model;
-  const body = opts?.vision ? { ...chatRequestBody(useModel, messages), thinking: { type: "disabled" } } : chatRequestBody(useModel, messages);
+  const body = chatRequestBody(useModel, messages);
   let r: Response;
   try {
     r = await fetch(ready.base + "/chat/completions", {
@@ -674,12 +707,21 @@ export async function callAiRaw(cfg: AiCfg, messages: { role: string; content: u
     if (name === "TimeoutError" || name === "AbortError") throw new Error("连接智谱超时。请检查网络后再试。文字记录可以先用内置食物表。");
     throw new Error("连不上智谱。open.bigmodel.cn 在国内可直连；如果浏览器报跨域，是预检响应没有允许头，不是 Key 丢了。文字记录可以先用内置食物表。");
   }
-  if (!r.ok) throw new Error(explainAiFailure(r.status, typeof r.text === "function" ? await r.text() : ""));
+  if (!r.ok) throw new Error(explainAiFailure(r.status, typeof r.text === "function" ? await r.text() : "", ready.key));
   const j = await r.json().catch(() => null) as { choices?: { message?: { content?: unknown; reasoning_content?: unknown } }[] } | null;
   const message = j?.choices?.[0]?.message;
-  const text = contentText(message?.content) || contentText(message?.reasoning_content);
-  if (!text.trim()) throw new Error("智谱没有返回内容。可以再试一次，或改用文字记录。");
+  const content = contentText(message?.content);
+  const reason = contentText(message?.reasoning_content);
+  const text = content.includes("{") ? content : (reason || content);
+  if (!text.trim()) throw new Error("智谱返回 HTTP 200，但没有正文。请再试一次。文字记录可以先用内置食物表。");
   return text;
+}
+
+export async function testZhipu(cfg: AiCfg): Promise<string> {
+  const ready = normalizeAi(cfg);
+  const text = await callAiRaw(ready, [{ role: "user", content: "只回复两个字：连通" }], ready.tm, { timeoutMs: 20000 });
+  const snippet = text.replace(/\s+/g, " ").trim().slice(0, 40);
+  return `已连通 ${ready.tm}，HTTP 200。模型回复：${snippet || "（空）"}`;
 }
 
 export const PHOTO_SYS = `你在看一张手机照片，只做两件事里的一件：认餐盘上的食物，或抄包装上的营养成分表。

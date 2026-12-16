@@ -5,7 +5,7 @@ import { CN_COUNT, CN_FOODS, CN_SOURCE } from "./cnFoods";
 import { capturePage, deliverShot } from "./sharePage";
 import { pinyinScore } from "./pinyin";
 import { AiChat } from "./AiChat";
-import { callAi, entriesFromPending, loadAi, pendingToFood, type AiCfg, type AiItem } from "./aiChat";
+import { entriesFromPending, loadAi, pendingToFood, testZhipu, type AiCfg } from "./aiChat";
 
 type SuppItem = { n: string; dose: string; k: number; p: number; c: number; f: number };
 const DEF_SUPP: SuppItem[] = [{ n: "乳清蛋白", dose: WHEY_DOSE, ...WHEY_SCOOP }, { n: "肌酸 5g", dose: "", k: 0, p: 0, c: 0, f: 0 }, { n: "锌镁片", dose: "", k: 0, p: 0, c: 0, f: 0 }];
@@ -2097,10 +2097,10 @@ function AiSettings({ flash }: { flash: (m: string) => void }) {
       </div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         <Btn label="保存" variant="primary" onClick={saveC} />
-        <Btn label="测试连接" onClick={() => { localStorage.setItem("fl_ai", JSON.stringify(c)); setSt("测试中…"); callAi(c, "一个鸡蛋").then((r: AiItem[]) => setSt(`✓ 连接成功：${r.map((x: AiItem) => `${x.name} ${r0(x.kcal)}kcal`).join("、") || "无结果"}`)).catch((e: Error) => setSt(`✗ ${e.message}`)); }} />
+        <Btn label="测试连接" onClick={() => { const cfg = { ...c, key: c.key.trim() }; localStorage.setItem("fl_ai", JSON.stringify(cfg)); setSt(`正在连接 ${cfg.base || ""} ，模型 ${cfg.tm} …`); testZhipu(cfg).then((s) => setSt(s)).catch((e: Error) => setSt(e.message || "测试失败")); }} />
         <Btn label="清除 Key" onClick={() => { const n = { ...c, key: "" }; setC(n); localStorage.setItem("fl_ai", JSON.stringify(n)); setSt(""); flash("已清除 Key"); }} />
       </div>
-      {st && <Text>{st}</Text>}
+      {st && <p data-testid="ai-test-result" role="status" style={{ margin: 0, color: "#f6e7c1", fontSize: 14, lineHeight: 1.45 }}>{st}</p>}
       <Text>Key 只保存在本机浏览器（fl_ai），导出备份不包含它。文字模型用免费的 glm-4.7-flash，拍照用免费的 glm-4.6v-flash。照片直接发给 open.bigmodel.cn，不经过别的服务器。</Text>
     </div>
   );

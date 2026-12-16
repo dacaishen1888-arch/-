@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { CN_FOODS } from "../src/cnFoods";
-import { callAiRaw, explainAiFailure, loadAi, pendingFromPhoto } from "../src/aiChat";
+import { callAiRaw, explainAiFailure, loadAi, parseModelPayload, pendingFromPhoto, testZhipu } from "../src/aiChat";
 import type { Food } from "../src/logic";
 
 const lib: Food[] = CN_FOODS.map(([n, k, p, c, f]) => ({ n, k, p, c, f, g: 100, u: "100g" }));
@@ -60,9 +60,25 @@ describe("photo recognition uses the local food table", () => {
 });
 
 describe("zhipu errors stay readable", () => {
-  it("names quota, invalid key, and timeout without calling through", async () => {
-    expect(explainAiFailure(429, '{"error":{"message":"余额不足"}}')).toContain("额度");
-    expect(explainAiFailure(401, "")).toContain("API Key");
+  it("shows the status code and Zhipu's own message, and strips a markdown fence", async () => {
+    const key = "secret-key-should-not-leak";
+    const told = explainAiFailure(401, JSON.stringify({ error: { code: "1000", message: `身份验证失败 ${key}` } }), key);
+    expect(told).toContain("HTTP 401");
+    expect(told).toContain("错误码 1000");
+    expect(told).toContain("身份验证失败");
+    expect(told).not.toContain(key);
+    const fenced = "```json\n" + JSON.stringify({ intent: "chat", reply: "围栏里的回复", pending: null }) + "\n```";
+    expect(parseModelPayload(fenced).reply).toBe("围栏里的回复");
+    const thought = "先想一下 {不是json} 然后给出\n```json\n" + JSON.stringify({ intent: "chat", reply: "思考后面的回复", pending: null }) + "\n```";
+    expect(parseModelPayload(thought).reply).toBe("思考后面的回复");
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 400, text: async () => JSON.stringify({ error: { code: "1211", message: "模型不存在，请检查模型代码" } }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(testZhipu({ key: "test-key-1234", base: "https://example.test/v4/chat/completions", tm: "glm-4-flash", vm: "glm-4v-flash" })).rejects.toThrow(/HTTP 400/);
+    await expect(testZhipu({ key: "test-key-1234", base: "https://example.test/v4", tm: "glm-4-flash", vm: "glm-4v-flash" })).rejects.toThrow(/glm-4.7-flash/);
+    vi.unstubAllGlobals();
+  });
+
+  it("names timeout without calling through", async () => {
     const fetchMock = vi.fn(async () => { throw Object.assign(new Error("timeout"), { name: "TimeoutError" }); });
     vi.stubGlobal("fetch", fetchMock);
     await expect(callAiRaw({ key: "test-key-1234", base: "https://example.test/v4", tm: "glm-4.7-flash", vm: "glm-4.6v-flash" }, [])).rejects.toThrow(/超时/);
