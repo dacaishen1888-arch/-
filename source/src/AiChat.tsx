@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import { Text } from "grok/canvas";
-import { COMMON_FOODS, SHORTCUTS, hitFromShortcut, looksLikeLabel, offToFood, pendingFromLabel, recallBarcode, rememberBarcode, type BarHit } from "./commonFoods";
+import { COMMON_FOODS, SHORTCUTS, hitFromShortcut, looksLikeLabel, offToFood, recallBarcode, rememberBarcode, type BarHit } from "./commonFoods";
 import { MEALS, type Food } from "./logic";
-import { LABEL_SYS, addLocalHit, buildChatMessages, callAiRaw, entriesFromPending, fallbackTurn, loadAi, looksLikeApiKey, newPendingId, pendingFromHit, pendingToFood, per100, resolveTurn, scalePending, upsertPending, withBase, type PendingFood } from "./aiChat";
+import { addLocalHit, buildChatMessages, callAiRaw, entriesFromPending, fallbackTurn, loadAi, looksLikeApiKey, newPendingId, pendingFromHit, pendingFromPhoto, pendingToFood, per100, resolveTurn, scalePending, upsertPending, withBase, PHOTO_SYS, type PendingFood } from "./aiChat";
 import { portionFromName } from "./parseMeal";
 
 const MEAL_C: Record<string, string> = { "早餐": "#f0c85a", "训练后": "#ff7aa2", "午餐": "#e2b6f2", "晚餐": "#d08ae0", "加餐": "#ffb086" };
@@ -14,14 +14,19 @@ const downscale = (file: File): Promise<string> => new Promise((res, rej) => {
   const u = URL.createObjectURL(file);
   const im = new Image();
   im.onload = () => {
-    const s = Math.min(1, 1600 / Math.max(im.width, im.height));
+    const edge = Math.max(im.width, im.height) || 1;
+    const s = Math.min(1, 1024 / edge);
     const c = document.createElement("canvas");
-    c.width = Math.round(im.width * s); c.height = Math.round(im.height * s);
+    c.width = Math.max(1, Math.round(im.width * s));
+    c.height = Math.max(1, Math.round(im.height * s));
     c.getContext("2d")!.drawImage(im, 0, 0, c.width, c.height);
     URL.revokeObjectURL(u);
-    res(c.toDataURL("image/jpeg", 0.8));
+    res(c.toDataURL("image/jpeg", 0.82));
   };
-  im.onerror = () => rej(new Error("图片读取失败"));
+  im.onerror = () => {
+    URL.revokeObjectURL(u);
+    rej(new Error("这张照片解不开。如果是 HEIC，请在相册里改存为 JPEG，或用相机重拍。"));
+  };
   im.src = u;
 });
 
@@ -131,6 +136,10 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
     if (busy) return;
     const hint = txt.trim();
     setErr(""); setBusy(true); setTxt("");
+    if (!loadAi().key.trim()) {
+      const msg = "还没有智谱 API Key。请到右上角设置填写，Key 只保存在本机。填好后才能拍照认食物或营养成分表。";
+      setErr(msg); pushBot(msg); setBusy(false); return;
+    }
     setMessages((m) => [...m, { id: newPendingId(), role: "user", text: hint || "（拍了营养成分表）" }]);
     try {
       const code = await readBarcodeFile(file);
@@ -143,39 +152,16 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
         return;
       }
       const cfg = loadAi();
-      if (!cfg.key.trim()) {
-        if (known) {
-          const grams = hint ? (fallbackTurn([], hint, today, foods)?.pending[0]?.grams || 100) : 100;
-          const m = grams / 100;
-          const item = pendingFromHit({ name: known.n, grams, kcal: known.k * m, protein: known.p * m, carbs: known.c * m, fat: known.f * m });
-          item.source = "barcode";
-          setPending((ps) => upsertPending(ps, item));
-          pushBot(`条码是「${known.n}」，按 ${grams}g 估算约 ${Math.round(known.k * m)} kcal。点确认才写入。`);
-          return;
-        }
-        const msg = "这张图没有对上已保存的条码。认营养成分表需要在设置里填写智谱 API Key（只保存在本机）。";
-        setErr(msg); pushBot(msg); return;
-      }
       const img = await downscale(file);
       const raw = await callAiRaw(cfg, [
-        { role: "system", content: LABEL_SYS },
-        { role: "user", content: [{ type: "image_url", image_url: { url: img } }, { type: "text", text: hint || "只读取包装上的营养成分表。读不到就明确说读不到，不要填 0。" }] },
-      ], cfg.vm);
-      const label = pendingFromLabel(`${raw}\n${hint}`, hint);
-      const item = pendingFromHit(label);
-      if (label.barcode && !label.missing && label.grams > 0) {
-        const per = 100 / label.grams;
-        rememberBarcode(label.barcode, { n: label.name, k: label.kcal * per, p: label.protein * per, c: label.carbs * per, f: label.fat * per });
-      }
-      setPending((ps) => {
-        const i = ps.findIndex((p) => p.name === item.name);
-        if (i < 0) return [...ps, item];
-        const next = [...ps];
-        next[i] = { ...item, id: ps[i].id, meal: ps[i].meal || item.meal };
-        return next;
-      });
-      if (label.missing) setErr("营养未识别，请补充");
-      pushBot(label.reply);
+        { role: "system", content: PHOTO_SYS },
+        { role: "user", content: [{ type: "image_url", image_url: { url: img } }, { type: "text", text: hint || "判断这是一餐食物还是包装营养成分表。只返回 JSON，不要计算热量。" }] },
+      ], cfg.vm, { vision: true, timeoutMs: 45000 });
+      const seen = pendingFromPhoto(raw, foods, meal);
+      if (!seen.pending.length) { setErr(seen.reply); pushBot(seen.reply); return; }
+      setPending((ps) => seen.pending.reduce((acc, item) => upsertPending(acc, item), ps));
+      if (seen.pending.some((p) => p.missing)) setErr("有的没对上，请点候选或补营养。点确认添加才会写入。");
+      pushBot(seen.reply);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "图片没有读成";
       setErr(`${msg}。营养未识别，请补充。`);
@@ -275,8 +261,13 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   const kcal = Math.round(totals.reduce((a, e) => a + e.k, 0));
   const lab: CSSProperties = { minHeight: 44, display: "inline-flex", alignItems: "center", padding: "0 14px", borderRadius: 10, border: "1px solid #5c3c48", color: "#f2f3f5", fontSize: 15, cursor: "pointer" };
 
+  const photoPick = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onPhoto(f); };
   return (
     <div data-testid="ai-chat" style={{ border: compact ? "none" : "1px solid #5c3c48", borderRadius: compact ? 0 : 16, padding: compact ? 0 : 12, display: "flex", flexDirection: "column", gap: 10, background: compact ? "transparent" : "#1c1218" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        <label style={lab}>拍照<input data-testid="photo-camera" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>
+        <label style={{ ...lab, background: "#24161c" }}>从相册选<input data-testid="photo-album" type="file" accept="image/*" style={{ display: "none" }} onChange={photoPick} /></label>
+      </div>
       <div data-testid="portion-bar" className="ct-sc" aria-label="份量快捷">
         {SHORTCUTS.map((s) => <button type="button" key={s.id} data-testid={`sc-${s.id}`} onClick={() => { const hit = hitFromShortcut(s.id); if (!hit) return; setPending((ps) => addLocalHit(ps, { ...hit, meal })); }}>{s.label}</button>)}
       </div>
@@ -306,6 +297,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
               </select>
               <button type="button" aria-label={`移除 ${p.name}`} onClick={() => setPending((ps) => ps.filter((x) => x.id !== p.id))} style={{ minWidth: 44, minHeight: 40, borderRadius: 10, border: "1px solid #5c3c48", background: "#24161c", color: "#fff" }}>✕</button>
               {p.candidates?.length ? <div data-testid={`cands-${p.name}`} style={{ display: "flex", flexWrap: "wrap", gap: 6, width: "100%" }}>{p.candidates.map((name) => <button type="button" key={name} onClick={() => { const hit = portionFromName(name, p.grams, foods); if (!hit) return; setPending((ps) => ps.map((x) => x.id === p.id ? { ...pendingFromHit(hit), id: x.id, meal: x.meal || hit.meal, candidates: undefined } : x)); }}>{name}</button>)}</div> : null}
+              {p.source === "table" && !p.missing ? <button type="button" onClick={() => { onRemember([pendingToFood(p)]); flash("已存入我的食物"); }} style={{ minHeight: 36, padding: "0 10px", borderRadius: 10, border: "1px solid #5c3c48", background: "#24161c", color: "#fff" }}>存为我的食物</button> : null}
               {p.missing && <div style={{ display: "flex", flexWrap: "wrap", gap: 6, width: "100%" }}>
                 {([["kcal", "热量"], ["protein", "蛋白"], ["carbs", "碳水"], ["fat", "脂肪"]] as const).map(([key, lab]) => <input key={key} aria-label={`${p.name} ${lab}`} inputMode="decimal" placeholder={lab} value={p[key] > 0 ? String(Math.round(p[key] * 10) / 10) : ""} onChange={(e: ChangeEvent<HTMLInputElement>) => {
                   const raw = e.target.value;
@@ -334,7 +326,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
       {!compact && <textarea data-testid="ai-txt" value={txt} placeholder="例如：午餐一碗饭、两个鸡蛋、一掌鸡胸。米饭改成150克。或：九牛巴氏鲜奶200毫升" rows={2} onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setTxt(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(txt); } }} style={{ minHeight: 64, padding: 10, borderRadius: 12, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 }} />}
       {!compact && <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         <button type="button" data-testid="ai-send" disabled={busy} onClick={() => sendText(txt)} style={{ minHeight: 44, padding: "0 16px", borderRadius: 12, border: "none", background: "#e3b34c", color: "#1a1008", fontWeight: 700, fontSize: 16, opacity: busy ? 0.6 : 1 }}>发送</button>
-        <label style={lab}>拍照识标签<input data-testid="photo-input" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onPhoto(f); }} /></label>
+        <label style={lab}>拍照识标签<input data-testid="photo-input" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>
         <button type="button" onClick={() => scan ? stopCam() : startCam()} style={{ ...lab, background: "#24161c" }}>{scan ? "停止扫码" : "扫条码"}</button>
         <label style={{ ...lab, background: "#24161c" }}>相册条码<input data-testid="barcode-file" type="file" accept="image/*" style={{ display: "none" }} onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; readBarcodeFile(f).then((c) => { if (c) { setCode(c.replace(/\D/g, "")); lookup(c); } else setErr("这张图里没有认出条码。可以改拍营养成分表，或手动输入。"); }); }} /></label>
       </div>}

@@ -2101,7 +2101,7 @@ function AiSettings({ flash }: { flash: (m: string) => void }) {
         <Btn label="清除 Key" onClick={() => { const n = { ...c, key: "" }; setC(n); localStorage.setItem("fl_ai", JSON.stringify(n)); setSt(""); flash("已清除 Key"); }} />
       </div>
       {st && <Text>{st}</Text>}
-      <Text>Key 只保存在本机浏览器（fl_ai），导出备份不包含它。</Text>
+      <Text>Key 只保存在本机浏览器（fl_ai），导出备份不包含它。文字模型用免费的 glm-4.7-flash，拍照用免费的 glm-4.6v-flash。照片直接发给 open.bigmodel.cn，不经过别的服务器。</Text>
     </div>
   );
 }

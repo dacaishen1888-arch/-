@@ -19,6 +19,18 @@ describe("AiChat", () => {
   afterEach(() => cleanup());
   const props = { date: "2026-11-08", meal: "午餐", today: "2026-11-08", setDate: () => {}, setMeal: () => {}, flash: () => {}, onCommit, onRemember };
 
+  it("shows photo pickers and refuses a picture when no key is saved", async () => {
+    render(<AiChat {...props} compact />);
+    const camera = screen.getByTestId("photo-camera") as HTMLInputElement;
+    expect(camera.accept).toBe("image/*");
+    expect(camera.getAttribute("capture")).toBe("environment");
+    expect((screen.getByTestId("photo-album") as HTMLInputElement).hasAttribute("capture")).toBe(false);
+    const file = new File(["x"], "meal.jpg", { type: "image/jpeg" });
+    Object.defineProperty(camera, "files", { value: [file] });
+    fireEvent.change(camera);
+    expect((await screen.findByTestId("ai-error")).textContent).toContain("API Key");
+  });
+
   it("logs common foods from the built-in table when no key is set", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
