@@ -1,7 +1,8 @@
 import { createPortal } from "react-dom";
 import { type ChangeEvent, useRef, Page, Section, Text, Grid, Input, Select, Button, Segmented, Rows, Table, LineChart, MacroBars, WeekBars, Properties, Callout, NumberedList, Toggle, Steps, Floating, Fragment, useGrokTheme, useState, useEffect, useMemo } from "grok/canvas";
-import { MEALS, PROFILE_DEFAULT, QTY_CHIPS, WHEY_DOSE, WHEY_NOTE, WHEY_SCOOP, addDays, addSeparateRoutines, analyzeWindow, applyQty, calcTargets, carbWhy, clampQty, migrateProteinTargets, migrateWheySupplement, dayDiff, dayKindLabel, dayKindOf, dayKindShort, dueReminders, entryFromFood, entryFromSupplement, fatLeftLabel, foodFromEntry as foodFromEntryEx, formatMacro, formatQty, holdPress, isBaseFoodName, isSameFoodName, markReminderSeen, mergeSearchFoods, movingAverage, myFoodLabel, needsTrainCarb, parseWeekPlan, pickReminder, plannedKind, proteinBand, r0, resolveDayKind, scaleEntryGrams, scaleEntryKcal, seenReminders, servingAmount, shanghaiClock, shanghaiToday, spendHint, streakCount, suggestMeal, targetsFor, todayAnalysis, todayRemain, weekBalance, weekday, weekDates, mondayOf, analyzeDates, weeklyDeficit, type Body, type DayKind, type Entry, type Food, type HoldEvent, type HoldState, type Profile, type Reminder, type SavedDayTarget, type WeekPlan, type WeekSlot } from "./logic";
+import { MEALS, PROFILE_DEFAULT, QTY_CHIPS, WHEY_DOSE, WHEY_NOTE, WHEY_SCOOP, addDays, addSeparateRoutines, analyzeWindow, applyQty, calcTargets, carbWhy, clampQty, migrateProteinTargets, migrateWheySupplement, dayDiff, dayKindLabel, dayKindOf, dayKindShort, dueReminders, entryFromFood, entryFromSupplement, fatLeftLabel, foodFromEntry as foodFromEntryEx, formatMacro, formatQty, holdPress, isBaseFoodName, isSameFoodName, macroBrief, markReminderSeen, mergeSearchFoods, movingAverage, myFoodLabel, needsTrainCarb, parseWeekPlan, pickReminder, plannedKind, proteinBand, r0, resolveDayKind, scaleEntryGrams, scaleEntryKcal, seenReminders, servingAmount, shanghaiClock, shanghaiToday, spendHint, streakCount, suggestMeal, targetsFor, todayAnalysis, todayRemain, weekBalance, weekday, weekDates, mondayOf, analyzeDates, weeklyDeficit, type Body, type DayKind, type Entry, type Food, type HoldEvent, type HoldState, type Profile, type Reminder, type SavedDayTarget, type WeekPlan, type WeekSlot } from "./logic";
 import { CN_COUNT, CN_FOODS, CN_SOURCE } from "./cnFoods";
+import { capturePage, deliverShot } from "./sharePage";
 import { pinyinScore } from "./pinyin";
 import { AiChat } from "./AiChat";
 import { callAi, entriesFromPending, loadAi, pendingToFood, type AiCfg, type AiItem } from "./aiChat";
@@ -1264,6 +1265,7 @@ export default function App() {
   const [waist, setWaist] = useState<string>("");
   const [bfIn, setBfIn] = useState<string>("");
   const [weekPlan, setWeekPlan] = useState<WeekPlan>(() => parseWeekPlan(load("fl_week_plan", {})));
+  const [shot, setShot] = useState<{ url: string; name: string } | null>(null);
   const [plan, setPlan] = useState<string>("train");
   const [tab, setTab] = useState<string>("log");
   const [prevTab, setPrevTab] = useState<string>("log");
@@ -1632,8 +1634,22 @@ export default function App() {
     </div>
   );
   const loggedN = ana.logged.length;
+  const shareShot = async () => {
+    const root = document.querySelector("[data-ct-page]");
+    if (!(root instanceof HTMLElement)) return;
+    try {
+      const blob = await capturePage(root, `${date} · 我的卡路里`);
+      const name = `我的卡路里-${date}.png`;
+      const mode = await deliverShot(blob, name);
+      if (mode === "preview") setShot({ url: URL.createObjectURL(blob), name });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      flash("生成图片失败");
+    }
+  };
+  const shareIcon = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12" /><path d="M7 8l5-5 5 5" /><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" /></svg>;
   return (
-    <Page action={tab !== "settings" ? <button className="ct-gear" aria-label="设置" onClick={() => { setPrevTab(tab === "add" ? "log" : tab); setTab("settings"); window.scrollTo(0, 0); }}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg></button> : undefined} title={tab === "log" ? "今日" : tab === "trend" ? "数据分析" : tab === "add" ? "添加" : "设置"} summary=" " width="column" lang="zh-Hans">
+    <Page action={tab !== "settings" ? <span style={{ display: "flex", gap: 8 }}>{(tab === "log" || tab === "trend") && <button type="button" className="ct-gear" data-share-hide="1" aria-label="分享长图" onClick={shareShot}>{shareIcon}</button>}<button className="ct-gear" aria-label="设置" onClick={() => { setPrevTab(tab === "add" ? "log" : tab); setTab("settings"); window.scrollTo(0, 0); }}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg></button></span> : undefined} title={tab === "log" ? "今日" : tab === "trend" ? "数据分析" : tab === "add" ? "添加" : "设置"} summary=" " width="column" lang="zh-Hans">
       <style>{CSS}</style>
       <div className="ct-stack">
       {tab === "log" && <p className="ct-hsub" style={{ marginTop: -4 }}>{`${date} · ${dayKindLabel(kind)}${dayKinds[date] ? " · 手动" : ""}`}</p>}
@@ -1700,7 +1716,7 @@ export default function App() {
                 <Btn label={`添加 ${bSel.length} 样`} variant="primary" full onClick={bCommit} />
               </div>}
               <div style={{ display: "flex", gap: 8 }}><Btn label={showAi ? "收起对话" : "💬 对话记饮食 · 拍照 · 扫码"} onClick={() => setShowAi(!showAi)} /></div>
-              <AiChat compact={!showAi} foods={BASE} date={date} meal={meal} today={today} setDate={setDate} setMeal={setMeal} flash={flash} onRemember={(fs: Food[]) => rememberFoods(fs)} onCommit={(items, when) => { const es = entriesFromPending(items, meal).map((e) => ({ ...e, id: 0 })); rememberFoods(items.map(pendingToFood)); cloneTo(es, when, false); }} />
+              <AiChat compact={!showAi} foods={FOODS} date={date} meal={meal} today={today} setDate={setDate} setMeal={setMeal} flash={flash} onRemember={(fs: Food[]) => rememberFoods(fs)} onCommit={(items, when) => { const es = entriesFromPending(items, meal).map((e) => ({ ...e, id: 0 })); rememberFoods(items.map(pendingToFood)); cloneTo(es, when, false); }} />
               {q.trim() && !pick && matches.length > 0 && (
                 <div style={{ border: `1px solid ${th.border.default}`, borderRadius: 10, maxHeight: "55vh", overflowY: "auto", WebkitOverflowScrolling: "touch" }}>
                   {matches.slice(0, 30).map((f: Food) => (
@@ -1745,7 +1761,7 @@ export default function App() {
             <div style={{ color: th.text.primary, fontWeight: 600 }}>{`待添加 ${tray.length} 项`}</div>
             {tray.map((t: { id: number; n: string; g: string; meal: string; x?: Food }) => { const f = t.x || FOODS.find((x: Food) => x.n === t.n); const e = f ? entryFromFood(f, parseFloat(t.g) || f.g, t.meal) : null; const up = (k: "g" | "meal", v: string) => setTray((T: { id: number; n: string; g: string; meal: string; x?: Food }[]) => T.map((x: { id: number; n: string; g: string; meal: string; x?: Food }) => x.id === t.id ? { ...x, [k]: v } : x)); return (
               <div key={t.id} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", borderBottom: `1px solid ${th.border.subtle}`, paddingBottom: 8 }}>
-                <span style={{ flex: "1 1 100%", color: th.text.primary, fontSize: 15 }}>{t.n} <span style={{ color: th.text.tertiary }}>{e ? `${r0(e.k)}kcal · P${r0(e.p)}` : ""}</span></span>
+                <span style={{ flex: "1 1 100%", color: th.text.primary, fontSize: 15 }}>{t.n} <span style={{ color: th.text.tertiary }}>{e ? macroBrief(e.k, e.c, e.p, e.f) : ""}</span></span>
                 <input type="text" inputMode="decimal" value={t.g} onChange={(ev: ChangeEvent<HTMLInputElement>) => up("g", ev.target.value.replace(/[^0-9.]/g, ""))} style={{ ...inp, flex: "0 0 80px", height: 40, minHeight: 40 }} /><span style={{ color: th.text.secondary }}>{f && f.su ? f.su : "g"}</span>
                 <select value={t.meal} onChange={(ev: ChangeEvent<HTMLSelectElement>) => up("meal", ev.target.value)} style={{ ...inp, flex: "1 1 90px", height: 40, minHeight: 40 }}>{MEALS.map((m: string) => <option key={m}>{m}</option>)}</select>
                 <Btn label="✕" onClick={() => setTray((T: { id: number; n: string; g: string; meal: string; x?: Food }[]) => T.filter((x: { id: number; n: string; g: string; meal: string; x?: Food }) => x.id !== t.id))} />
@@ -1791,7 +1807,7 @@ export default function App() {
               </div>; })}
               {names.map((n: string) => { const es = Array.isArray(tpls[n]) ? tpls[n] : []; const qn = pickQty["t:" + n] ?? 1; const id = "t:" + n; const open = rowOpen === id; const slot = routineSlot(es); const combo = es.length > 1; const title = `${n}${routineHint(es)}${n === tplDef.train ? " 🏋" : ""}${n === tplDef.rest ? " 🛋" : ""}`; const foodMeal = (e: Entry) => (MEALS as readonly string[]).includes(e.meal) ? e.meal : slot; return <div key={id} data-tpl={n} onPointerDown={(ev) => { if ((ev.target as HTMLElement).closest("button,select,input")) return; arm(id); }} onPointerUp={disarm} onPointerCancel={disarm} onContextMenu={(ev) => ev.preventDefault()}>
                 <div className="ct-mixrow">{combo ? <button type="button" className="ct-mixhit" aria-expanded={open} aria-label={open ? `收起套餐 ${n}` : `点开 ${n}`} onClick={() => setRowOpen(open ? "" : id)}>{title}</button> : <span>{title}</span>}<b>{formatQty(qn)}</b>{spEdit ? <Fragment><button type="button" className="ct-act" aria-label={`编辑 ${n}`} onClick={() => { setRtEdit(true); setEdName(n); setEdNew(n); }}>{pen}</button><button type="button" className="ct-act" aria-label={`删除 ${n}`} onClick={() => delTpl(n)}>🗑</button></Fragment> : <button type="button" className="ct-act" aria-label={`添加 ${n}`} onClick={() => placeRoutine(n, es, qn, slot)}>+</button>}<button type="button" className="ct-act" aria-expanded={open} aria-label={open ? `收起 ${n}` : `展开 ${n}`} onClick={() => setRowOpen(open ? "" : id)}>›</button></div>
-                {open && combo && <div className="ct-cfoods" data-testid={`combo-${n}`}>{es.map((e: Entry, i: number) => <div key={`${i}-${e.id}-${e.grams}-${e.meal}`} className="ct-cfood" data-food={e.name}><b>{e.name}<small>{`${r0(e.k)}kcal · 蛋白 ${formatMacro(e.p)}g`}</small></b>{e.grams > 0 ? <input className="ct-mini" aria-label={`${e.name} 克数`} inputMode="decimal" defaultValue={String(formatMacro(e.grams))} key={`g-${i}-${e.grams}`} onBlur={(ev: { target: { value: string } }) => { const ng = parseFloat(ev.target.value); if (ng > 0) patchTplAt(n, i, (x: Entry) => scaleEntryGrams(x, ng)); }} /> : null}<MealCapsules label={`${e.name} 的餐次`} value={foodMeal(e)} onChange={(m: string) => patchTplAt(n, i, (x: Entry) => ({ ...x, meal: m }))} /><button type="button" className="ct-act" aria-label={`只加 ${e.name}`} onClick={() => placeRoutine(e.name, [e], 1, foodMeal(e))}>+</button><button type="button" className="ct-act" aria-label={`从套餐移除 ${e.name}`} onClick={() => dropTplAt(n, i)}>✕</button></div>)}<p className="ct-note">每一项可以单独改、单独加。不点的那一项不会记入今天。</p></div>}
+                {open && combo && <div className="ct-cfoods" data-testid={`combo-${n}`}>{es.map((e: Entry, i: number) => <div key={`${i}-${e.id}-${e.grams}-${e.meal}`} className="ct-cfood" data-food={e.name}><b>{e.name}<small>{macroBrief(e.k, e.c, e.p, e.f)}</small></b>{e.grams > 0 ? <input className="ct-mini" aria-label={`${e.name} 克数`} inputMode="decimal" defaultValue={String(formatMacro(e.grams))} key={`g-${i}-${e.grams}`} onBlur={(ev: { target: { value: string } }) => { const ng = parseFloat(ev.target.value); if (ng > 0) patchTplAt(n, i, (x: Entry) => scaleEntryGrams(x, ng)); }} /> : null}<MealCapsules label={`${e.name} 的餐次`} value={foodMeal(e)} onChange={(m: string) => patchTplAt(n, i, (x: Entry) => ({ ...x, meal: m }))} /><button type="button" className="ct-act" aria-label={`只加 ${e.name}`} onClick={() => placeRoutine(e.name, [e], 1, foodMeal(e))}>+</button><button type="button" className="ct-act" aria-label={`从套餐移除 ${e.name}`} onClick={() => dropTplAt(n, i)}>✕</button></div>)}<p className="ct-note">每一项可以单独改、单独加。不点的那一项不会记入今天。</p></div>}
                 {open && <Fragment><QtyPicker label={n} value={qn} onChange={(v: number) => setPickQty((M) => ({ ...M, [id]: v }))} /><MealCapsules label={`${n} 添加到`} value={slot} onChange={(m: string) => { placeRoutine(n, es, qn, m); setRowOpen(""); }} /></Fragment>}
                 {spEdit && edName === n && tplEditor}
               </div>; })}
@@ -1815,25 +1831,25 @@ export default function App() {
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             {MEALS.filter((m: string) => entries.some((e: Entry) => e.meal === m)).map((m: string) => {
               const es = entries.filter((e: Entry) => e.meal === m);
-              const mk = es.reduce((a: number, e: Entry) => a + e.k, 0), mp = es.reduce((a: number, e: Entry) => a + e.p, 0), mc = es.reduce((a: number, e: Entry) => a + e.c, 0);
+              const mk = es.reduce((a: number, e: Entry) => a + e.k, 0), mp = es.reduce((a: number, e: Entry) => a + e.p, 0), mc = es.reduce((a: number, e: Entry) => a + e.c, 0), mf = es.reduce((a: number, e: Entry) => a + e.f, 0);
               return (
                 <div key={m} className="ct-meal" data-meal={m} data-editing={mealEdit === m ? "1" : "0"} style={{ background: `${MEAL_C[m]}14`, border: `1px solid ${MEAL_C[m]}33`, borderLeft: `4px solid ${MEAL_C[m]}`, borderRadius: 16, padding: "10px 12px 4px" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, borderBottom: `1px solid ${MEAL_C[m]}33`, paddingBottom: 8 }}>
+                  <div className="ct-mhead" style={{ borderBottom: `1px solid ${MEAL_C[m]}33` }}>
                     <span style={{ width: 26, height: 26, borderRadius: 13, background: `${MEAL_C[m]}2e`, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 14 }}>{MEAL_I[m]}</span>
                     <span style={{ color: MEAL_C[m], fontWeight: 700, fontSize: 16 }}>{m}</span>
-                    <span style={{ marginLeft: "auto", color: th.text.secondary, fontSize: 13 }}><b style={{ color: MEAL_C[m] }}>{r0(mk)}</b> kcal · 蛋白 {r0(mp)}g</span>
                     <button type="button" className={`ct-ib${mealEdit === m ? " on" : ""}`} aria-pressed={mealEdit === m} aria-label={mealEdit === m ? `完成编辑${m}` : `编辑${m}`} onClick={() => setMealEdit(mealEdit === m ? "" : m)}>{mealEdit === m ? chk : pen}</button>
+                    <span className="ct-macros" style={{ color: th.text.secondary }}><b style={{ color: MEAL_C[m] }}>{r0(mk)}</b>{` kcal · 碳 ${formatMacro(mc)}g · 蛋 ${formatMacro(mp)}g · 脂 ${formatMacro(mf)}g`}</span>
                   </div>
                   {needsTrainCarb(train, m, mc) && <p className="ct-carb" data-testid={`carb-${m}`}>训练前后补碳：建议各 40–60g</p>}
                   {es.map((e: Entry) => (
-                    <div key={e.id} className={hl.includes(e.id) ? "ct-hl" : ""} style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: `1px solid ${th.border.subtle}`, color: th.text.secondary, fontSize: th.font.body2.fontSize }}>
-                      <span style={{ color: th.text.primary, flex: "1 1 120px" }}>{e.name}{mealEdit === m ? "" : e.grams ? ` ${e.grams}g` : ""}</span>
+                    <div key={e.id} className={`ct-flog${hl.includes(e.id) ? " ct-hl" : ""}`} style={{ borderBottom: `1px solid ${th.border.subtle}`, color: th.text.secondary }}>
+                      <span className="ct-fname" style={{ color: th.text.primary }}>{e.name}{mealEdit === m ? "" : e.grams ? ` ${e.grams}g` : ""}</span>
                       {mealEdit === m ? <Fragment>
                         <select aria-label={`餐次 ${e.name}`} value={e.meal} onChange={(ev: ChangeEvent<HTMLSelectElement>) => patchLog(e.id, (x: Entry) => ({ ...x, meal: ev.target.value }))} className="ct-mini">{MEALS.map((mm: string) => <option key={mm} value={mm}>{mm}</option>)}</select>
                         {e.grams > 0 ? <input className="ct-mini" type="number" inputMode="decimal" aria-label={`克数 ${e.name}`} defaultValue={String(r0(e.grams))} key={`${e.id}-g-${r0(e.grams)}`} onBlur={(ev: { target: { value: string } }) => patchLog(e.id, (x: Entry) => scaleEntryGrams(x, parseFloat(ev.target.value)))} /> : <input className="ct-mini" type="number" inputMode="decimal" aria-label={`热量 ${e.name}`} defaultValue={String(r0(e.k))} key={`${e.id}-k-${r0(e.k)}`} onBlur={(ev: { target: { value: string } }) => patchLog(e.id, (x: Entry) => scaleEntryKcal(x, parseFloat(ev.target.value)))} />}
                         {e.qty ? <QtyPicker label={`记录${e.id}`} value={e.qty} onChange={(q: number) => setEntryQty(e.id, q)} /> : null}
                         <button className="ct-ic" aria-label={`删除 ${e.name}`} onClick={() => del(e.id)}>✕</button>
-                      </Fragment> : <span className="ct-sub">{r0(e.k)} kcal · P{e.p.toFixed(0)}</span>}
+                      </Fragment> : <span className="ct-macros ct-sub">{macroBrief(e.k, e.c, e.p, e.f)}</span>}
                     </div>
                   ))}
                 </div>
@@ -2049,7 +2065,8 @@ export default function App() {
       {nudge && !aT && <div className="ct-nudge" role="status" data-testid="nudge"><span>{nudge.text}</span><button type="button" aria-label="关闭提醒" onClick={() => setNudge(null)}>关闭</button></div>}
       {mineUndo ? <div key={mineUndo.n} className="ct-atoast" role="status" aria-live="polite" data-testid="mine-undo"><span>{`已删除 ${mineUndo.food.n}`}</span><button type="button" onClick={undoMyFood}>撤销</button></div> : aT ? <div key={aT.n} className="ct-atoast" role="status" aria-live="polite"><span>{aT.t}</span><button type="button" onClick={undoAT}>撤销</button></div> : null}
       {msg && !aT && !mineUndo && <div style={{ position: "fixed", left: "50%", transform: "translateX(-50%)", bottom: "calc(120px + env(safe-area-inset-bottom) * 0.5)", zIndex: 60, background: "#1f1f1f", color: "#fff", border: "1px solid #34373c", padding: "10px 16px", borderRadius: 12, fontSize: 15 }}>{msg}</div>}
-      <div style={{ height: "calc(120px + env(safe-area-inset-bottom) * 0.5)" }} aria-hidden="true" />
+      <div data-share-hide="1" style={{ height: "calc(120px + env(safe-area-inset-bottom) * 0.5)" }} aria-hidden="true" />
+      {shot && <div className="ct-shot" data-share-hide="1" role="dialog" aria-label="长图预览"><img src={shot.url} alt="页面长图" /><p>长按图片可以保存到相册</p><div><a href={shot.url} download={shot.name}>下载</a><button type="button" onClick={() => { URL.revokeObjectURL(shot.url); setShot(null); }}>关闭</button></div></div>}
       {createPortal(<nav className="ct-tabbar">
         <div className="ct-hump" aria-hidden="true" /><svg className="ct-hump-line" width="188" height="20" viewBox="0 0 188 20" aria-hidden="true"><path d="M0 19.5 C30 19.5 52 18 69.3 10.8 A35 35 0 0 1 118.7 10.8 C136 18 158 19.5 188 19.5" fill="none" stroke="rgba(255,255,255,.12)" strokeWidth="1" /></svg>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 64px 1fr", gap: 4, width: "100%", alignItems: "center" }}>
@@ -2301,6 +2318,19 @@ select.ct-mini{width:88px}
 .ct-pf{display:flex;flex-direction:column;gap:2px;min-width:0}
 .ct-pf span{color:#cbb6c0;font-size:11px}
 .ct-pf input{height:36px;min-width:0;box-sizing:border-box;border-radius:10px;border:1px solid rgba(227,179,76,.28);background:#140c10;color:#fff;font-size:15px;padding:0 8px}
+.ct-mhead{display:flex;align-items:center;gap:6px;min-width:0;padding-bottom:8px}
+.ct-macros{white-space:nowrap;font-size:11px;line-height:1.25;font-variant-numeric:tabular-nums;letter-spacing:-.2px}
+.ct-mhead .ct-macros{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:right}
+.ct-flog{display:flex;align-items:center;gap:8px;min-width:0;padding:8px 0}
+.ct-fname{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ct-flog .ct-macros{flex:0 0 auto}
+.ct-cfood>b small{white-space:nowrap}
+.ct-shot-foot{margin:8px 0 0;text-align:center;color:#a89496;font-size:12px;letter-spacing:.2px}
+.ct-shot{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.72);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:10px;padding:16px 16px calc(24px + env(safe-area-inset-bottom))}
+.ct-shot img{max-width:100%;max-height:70vh;object-fit:contain;border-radius:12px;background:#10080d}
+.ct-shot p{margin:0;color:#f6e7c1;font-size:14px}
+.ct-shot div{display:flex;gap:8px}
+.ct-shot a,.ct-shot button{min-height:44px;padding:0 16px;border-radius:12px;border:none;background:#d4376c;color:#fff;font-weight:700;text-decoration:none;display:inline-flex;align-items:center}
 details summary::-webkit-details-marker{display:none}
 `;
 

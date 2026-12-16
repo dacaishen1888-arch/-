@@ -32,9 +32,10 @@ describe("opening a combo shows each food", () => {
     const foods = panel.querySelectorAll("[data-food]");
     expect(foods).toHaveLength(2);
     expect(foods[0].textContent).toContain("米饭(熟)");
-    expect(foods[0].textContent).toContain("蛋白 5.2g");
+    expect(foods[0].textContent).toContain("蛋 5.2g");
+    expect(foods[0].textContent).toContain("碳 51.8g");
     expect(foods[1].textContent).toContain("水煮鸡胸肉");
-    expect(foods[1].textContent).toContain("蛋白 36g");
+    expect(foods[1].textContent).toContain("蛋 36g");
 
     const grams = within(panel).getByRole("textbox", { name: "米饭(熟) 克数" });
     fireEvent.change(grams, { target: { value: "100" } });

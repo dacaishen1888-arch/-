@@ -28,8 +28,9 @@ describe("AiChat", () => {
     expect((await screen.findByTestId("pend-米饭(熟)")).textContent).toContain("这份 232 kcal");
     expect(fetchMock).not.toHaveBeenCalled();
     expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.pointerDown(screen.getByRole("textbox", { name: "米饭(熟) 克数" }));
     fireEvent.click(screen.getByTestId("ai-confirm"));
-    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).not.toHaveBeenCalled();
   });
 
   it("keeps several foods pending until confirm, which commits once", async () => {
@@ -44,14 +45,13 @@ describe("AiChat", () => {
     fireEvent.change(screen.getByTestId("ai-txt"), { target: { value: "午餐米饭200克和两个鸡蛋" } });
     fireEvent.click(screen.getByTestId("ai-send"));
     expect(await screen.findByTestId("ai-pending")).toBeTruthy();
-    expect(screen.getByText(/两样估算/)).toBeTruthy();
     expect(onCommit).not.toHaveBeenCalled();
     const btn = await screen.findByTestId("ai-confirm");
     act(() => { btn.click(); btn.click(); });
     expect(onCommit).toHaveBeenCalledTimes(1);
     const [items, when] = onCommit.mock.calls[0];
     expect(when).toBe("2026-11-08");
-    expect(items.map((x: { name: string; kcal: number }) => [x.name, x.kcal])).toEqual([["米饭", 232], ["鸡蛋", 144]]);
+    expect(items.map((x: { name: string; kcal: number }) => [x.name, Math.round(x.kcal)])).toEqual([["米饭(熟)", 232], ["鸡蛋(整个)", 144]]);
   });
 
   it("shows scaled milk nutrition and will not confirm an unrecognized item", async () => {
@@ -67,10 +67,10 @@ describe("AiChat", () => {
     render(<AiChat {...props} />);
     fireEvent.change(screen.getByTestId("ai-txt"), { target: { value: "牛奶巴氏200克" } });
     fireEvent.click(screen.getByTestId("ai-send"));
-    expect((await screen.findByTestId("pend-牛奶巴氏")).textContent).toContain("这份 127 kcal");
-    expect(screen.getByTestId("pend-牛奶巴氏").textContent).toContain("蛋白 6.0");
-    expect(screen.getByTestId("pend-牛奶巴氏").textContent).toContain("碳水 8.8");
-    expect(screen.getByTestId("pend-牛奶巴氏").textContent).toContain("脂肪 7.6");
+    expect((await screen.findByTestId("pend-九牛巴氏鲜奶")).textContent).toContain("这份 127 kcal");
+    expect(screen.getByTestId("pend-九牛巴氏鲜奶").textContent).toContain("蛋白 6.0");
+    expect(screen.getByTestId("pend-九牛巴氏鲜奶").textContent).toContain("碳水 8.8");
+    expect(screen.getByTestId("pend-九牛巴氏鲜奶").textContent).toContain("脂肪 7.6");
     fireEvent.change(screen.getByTestId("ai-txt"), { target: { value: "神秘酱" } });
     fireEvent.click(screen.getByTestId("ai-send"));
     expect((await screen.findByTestId("pend-神秘酱")).textContent).toContain("营养未识别，请补充");

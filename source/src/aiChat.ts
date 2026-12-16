@@ -1,4 +1,5 @@
 import { estimateKnown, foodsMatch, looksLikeLabel, parseUtterance, pendingFromLabel, type LocalHit } from "./commonFoods";
+import { parseMealLog, type MealFood, type MealLog } from "./parseMeal";
 import { formatShanghai, r0, type Food } from "./logic";
 
 export type AiCfg = { key: string; base: string; tm: string; vm: string };
@@ -21,6 +22,7 @@ export type PendingFood = {
   baseCarbs: number;
   baseFat: number;
   missing?: boolean;
+  candidates?: string[];
 };
 
 export type TurnResult = {
@@ -421,8 +423,45 @@ function upsert(prev: PendingFood[], incoming: PendingFood[]): PendingFood[] {
 
 function keepUnmentioned(prev: PendingFood[], next: PendingFood[], userText: string): PendingFood[] {
   if (!/再加|加上|还要|再来|改成|改为|换成/.test(userText)) return next;
-  const extra = prev.filter((p) => !next.some((n) => normName(n.name) === normName(p.name)) && !userText.includes(p.name));
+  const extra = prev.filter((p) => !next.some((n) => foodsMatch(n.name, p.name) || normName(n.name) === normName(p.name)) && !userText.includes(p.name));
   return [...next, ...extra];
+}
+
+function pendingFromMeal(f: MealFood): PendingFood {
+  const item = pendingFromHit({ name: f.name, grams: f.grams, kcal: f.kcal, protein: f.protein, carbs: f.carbs, fat: f.fat, meal: f.meal, missing: f.missing });
+  if (f.candidates?.length) item.candidates = f.candidates;
+  return item;
+}
+
+function useLocal(local: MealLog): boolean {
+  if (local.kind === "clear" || local.kind === "remove") return true;
+  if (local.kind === "revise" && local.target && local.grams) return true;
+  if (!local.foods.length) return false;
+  return local.foods.some((f) => f.userMacros || f.matched || f.explicit);
+}
+
+function turnFromLocal(prev: PendingFood[], local: MealLog, userText: string, hinted: string | null): TurnResult {
+  if (local.kind === "clear") return { intent: "revise", pending: [], reply: "已清空待添加。饮食记录没有改动。", date: hinted };
+  if (local.kind === "remove") {
+    const next = prev.filter((p) => !local.names.some((n) => foodsMatch(p.name, n) || p.name.includes(n)));
+    return { intent: "revise", pending: next, reply: "已从待添加拿掉。饮食记录没有改动。", date: hinted };
+  }
+  if (local.kind === "revise" && local.target && local.grams) {
+    const next = [...prev];
+    const i = next.findIndex((p) => foodsMatch(p.name, local.target || ""));
+    if (i >= 0) next[i] = scalePending(withBase(next[i]), local.grams);
+    else if (local.foods[0]) next.push(pendingFromMeal(local.foods[0]));
+    return { intent: "revise", pending: next, reply: localSummary(next, true), date: hinted };
+  }
+  const items = local.foods.map(pendingFromMeal);
+  const keep = local.kind === "add" || /再加|加上|还要|再来/.test(userText);
+  const extra = keep ? prev.filter((p) => !items.some((n) => foodsMatch(n.name, p.name)) && !userText.includes(p.name)) : [];
+  const pending = [...items, ...extra];
+  const missed = items.filter((p) => p.missing);
+  const reply = missed.length
+    ? `没对上${missed.map((p) => `「${p.name}」`).join("")}，可以点下面接近的名字。点确认添加才会写入。`
+    : localSummary(pending, true);
+  return { intent: local.kind === "add" ? "revise" : "record", pending, reply, date: hinted };
 }
 
 export function pendingFromHit(hit: LocalHit, meal?: string): PendingFood {
@@ -459,6 +498,12 @@ export function fallbackTurn(prev: PendingFood[], userText: string, today: strin
   }
   const u = parseUtterance(userText, library);
   const hinted = u.kind === "question" ? null : dateHint(userText, today);
+  const meal = parseMealLog(userText, library);
+  if (meal.kind === "grams" && prev.length === 1 && meal.grams) {
+    const p = scalePending(prev[0], meal.grams);
+    return { intent: "revise", pending: [p], reply: `已按 ${meal.grams}g 估算 ${p.name}。点确认添加才会写入。`, date: hinted };
+  }
+  if (useLocal(meal)) return turnFromLocal(prev, meal, userText, hinted);
   if (u.kind === "question" || u.kind === "none") return null;
   if (u.kind === "clear") return { intent: "revise", pending: [], reply: "已清空待添加。饮食记录没有改动。", date: hinted };
   if (u.kind === "grams") {
@@ -509,6 +554,16 @@ export function resolveTurn(prev: PendingFood[], userText: string, raw: string, 
   const gavePortion = portionsFromText(userText).length > 0;
   const uttered = parseUtterance(userText, library);
   const utteredFood = (uttered.kind === "record" || uttered.kind === "add" || uttered.kind === "revise") && uttered.foods.length > 0;
+  const meal = parseMealLog(userText, library);
+  if (looksLikeLabel(userText)) {
+    const labeled = fallbackTurn(prev, userText, today, library);
+    if (labeled) return labeled;
+  }
+  if (meal.kind === "grams" && prev.length === 1 && meal.grams) {
+    const p = scalePending(withBase(prev[0]), meal.grams);
+    return { intent: "revise", pending: [p], reply: `已按 ${meal.grams}g 估算 ${p.name}。点确认添加才会写入。`, date: hinted };
+  }
+  if (local !== "question" && useLocal(meal)) return turnFromLocal(prev, meal, userText, hinted);
   if (local === "question" && !gavePortion) {
     let reply = "这是营养问题，我不会把它记成食物，也不会改饮食记录。";
     try {
@@ -516,10 +571,6 @@ export function resolveTurn(prev: PendingFood[], userText: string, raw: string, 
       if (peeked.reply) reply = peeked.reply;
     } catch { /* the question still must not become a food */ }
     return { intent: "chat", pending: prev, reply, date: null };
-  }
-  if (looksLikeLabel(userText)) {
-    const labeled = fallbackTurn(prev, userText, today, library);
-    if (labeled) return labeled;
   }
   let parsed: ReturnType<typeof parseModelPayload>;
   try { parsed = parseModelPayload(raw); }

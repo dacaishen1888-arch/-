@@ -87,15 +87,15 @@ describe("v49 separate routines and food protein", () => {
   it("shows protein for each saved food in 我的食物", () => {
     const scoop: Food = { n: "我的乳清", k: 118, p: 23.7, c: 1.7, f: 1.7, g: 1, su: "勺", u: "每勺", mine: true };
     const yogurt: Food = { n: "回填酸奶", k: 70, p: 10, c: 4, f: 2, g: 150, u: "100g", mine: true };
-    expect(myFoodLabel(scoop)).toBe("我的乳清 · 1勺 · 蛋白 23.7g · 118kcal");
-    expect(myFoodLabel(yogurt)).toBe("回填酸奶 · 150g · 蛋白 15g · 105kcal");
+    expect(myFoodLabel(scoop)).toBe("我的乳清 · 1勺 · 118 kcal · 碳 1.7g · 蛋 23.7g · 脂 1.7g");
+    expect(myFoodLabel(yogurt)).toBe("回填酸奶 · 150g · 105 kcal · 碳 6g · 蛋 15g · 脂 3g");
     localStorage.setItem("fl_myfoods", JSON.stringify([scoop, yogurt]));
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "添加食物" }));
     fireEvent.click(screen.getByTestId("mine-toggle"));
     const list = screen.getByTestId("mine-list");
-    expect(list.textContent).toContain("蛋白 23.7g");
-    expect(list.textContent).toContain("蛋白 15g");
+    expect(list.textContent).toContain("蛋 23.7g");
+    expect(list.textContent).toContain("蛋 15g");
     expect(list.querySelector("[data-protein='23.7']")).toBeTruthy();
     expect(list.querySelector("[data-protein='15']")).toBeTruthy();
     expect(screen.getByRole("button", { name: "删除 我的乳清" })).toBeTruthy();

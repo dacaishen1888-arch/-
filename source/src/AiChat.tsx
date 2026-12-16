@@ -3,6 +3,7 @@ import { Text } from "grok/canvas";
 import { COMMON_FOODS, SHORTCUTS, hitFromShortcut, looksLikeLabel, offToFood, pendingFromLabel, recallBarcode, rememberBarcode, type BarHit } from "./commonFoods";
 import { MEALS, type Food } from "./logic";
 import { LABEL_SYS, addLocalHit, buildChatMessages, callAiRaw, entriesFromPending, fallbackTurn, loadAi, looksLikeApiKey, newPendingId, pendingFromHit, pendingToFood, per100, resolveTurn, scalePending, upsertPending, withBase, type PendingFood } from "./aiChat";
+import { portionFromName } from "./parseMeal";
 
 const MEAL_C: Record<string, string> = { "早餐": "#f0c85a", "训练后": "#ff7aa2", "午餐": "#e2b6f2", "晚餐": "#d08ae0", "加餐": "#ffb086" };
 
@@ -182,7 +183,17 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
     } finally { setBusy(false); }
   };
 
+  const guard = useRef(0);
+  const arm = () => { guard.current = Date.now() + 700; };
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const onResize = () => arm();
+    vv.addEventListener("resize", onResize);
+    return () => vv.removeEventListener("resize", onResize);
+  }, []);
   const confirm = () => {
+    if (Date.now() < guard.current) return;
     if (lock.current || busy || !pendingRef.current.length) return;
     const ready = pendingRef.current.filter((p) => !p.missing).map((p) => ({ ...p, meal: p.meal || meal }));
     const held = pendingRef.current.filter((p) => p.missing);
@@ -282,18 +293,19 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
       </div>}
       {err && <div data-testid="ai-error" role="alert" style={{ color: "#ffb020", fontSize: 14 }}>{err}</div>}
       {pending.length > 0 && (
-        <div data-testid="ai-pending" className="ct-pend">
+        <div data-testid="ai-pending" className="ct-pend" onPointerDown={(e) => { const t = e.target as HTMLElement; if (t.closest?.("[data-testid=ai-confirm]")) return; arm(); }}>
           <div style={{ color: "#fff", fontWeight: 700 }}>{`待添加 ${pending.length} 样 · ${date} · 约 ${kcal} kcal`}</div>
           <div style={{ color: "#8e8e93", fontSize: 12 }}>还没写入饮食记录。克数改动会按原估算比例缩放。同名食物只会留一条。</div>
           {pending.map((p) => (
             <div key={p.id} data-testid={`pend-${p.name}`} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
               <span style={{ flex: "1 1 140px", color: "#fff", fontSize: 15 }}>{p.name}<span style={{ color: p.missing ? "#ffb020" : "#8e8e93", fontSize: 12 }}>{p.missing ? " · 营养未识别，请补充" : ` · ${p.source === "barcode" ? "条码" : p.source === "table" ? "内置" : "估算"} · 这份 ${Math.round(p.kcal)} kcal · 蛋白 ${p.protein.toFixed(1)} · 碳水 ${p.carbs.toFixed(1)} · 脂肪 ${p.fat.toFixed(1)} · 约 ${per100(p)}/100g`}</span></span>
-              <input aria-label={`${p.name} 克数`} inputMode="decimal" value={String(Math.round(p.grams * 10) / 10)} onChange={(e: ChangeEvent<HTMLInputElement>) => { const v = parseFloat(e.target.value); if (!(v >= 0)) return; setPending((ps) => ps.map((x) => x.id === p.id ? scalePending(x, v) : x)); }} style={{ width: 72, minHeight: 40, borderRadius: 10, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 }} />
+              <input aria-label={`${p.name} 克数`} inputMode="decimal" value={String(Math.round(p.grams * 10) / 10)} onFocus={arm} onChange={(e: ChangeEvent<HTMLInputElement>) => { const v = parseFloat(e.target.value); if (!(v >= 0)) return; setPending((ps) => ps.map((x) => x.id === p.id ? scalePending(x, v) : x)); }} style={{ width: 72, minHeight: 40, borderRadius: 10, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 }} />
               <span style={{ color: "#8e8e93" }}>克</span>
               <select aria-label={`${p.name} 餐次`} value={p.meal || meal} onChange={(e: ChangeEvent<HTMLSelectElement>) => setPending((ps) => ps.map((x) => x.id === p.id ? { ...x, meal: e.target.value } : x))} style={{ minHeight: 40, borderRadius: 10, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 }}>
                 {MEALS.map((m) => <option key={m}>{m}</option>)}
               </select>
               <button type="button" aria-label={`移除 ${p.name}`} onClick={() => setPending((ps) => ps.filter((x) => x.id !== p.id))} style={{ minWidth: 44, minHeight: 40, borderRadius: 10, border: "1px solid #5c3c48", background: "#24161c", color: "#fff" }}>✕</button>
+              {p.candidates?.length ? <div data-testid={`cands-${p.name}`} style={{ display: "flex", flexWrap: "wrap", gap: 6, width: "100%" }}>{p.candidates.map((name) => <button type="button" key={name} onClick={() => { const hit = portionFromName(name, p.grams, foods); if (!hit) return; setPending((ps) => ps.map((x) => x.id === p.id ? { ...pendingFromHit(hit), id: x.id, meal: x.meal || hit.meal, candidates: undefined } : x)); }}>{name}</button>)}</div> : null}
               {p.missing && <div style={{ display: "flex", flexWrap: "wrap", gap: 6, width: "100%" }}>
                 {([["kcal", "热量"], ["protein", "蛋白"], ["carbs", "碳水"], ["fat", "脂肪"]] as const).map(([key, lab]) => <input key={key} aria-label={`${p.name} ${lab}`} inputMode="decimal" placeholder={lab} value={p[key] > 0 ? String(Math.round(p[key] * 10) / 10) : ""} onChange={(e: ChangeEvent<HTMLInputElement>) => {
                   const raw = e.target.value;

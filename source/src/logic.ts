@@ -532,9 +532,13 @@ export function servingAmount(f: Pick<Food, "g" | "su"> & Partial<Record<"k" | "
   return Math.round(raw * 10) / 10;
 }
 
+export function macroBrief(k: number, c: number, p: number, f: number): string {
+  return `${r0(k)} kcal · 碳 ${formatMacro(c)}g · 蛋 ${formatMacro(p)}g · 脂 ${formatMacro(f)}g`;
+}
+
 export function myFoodLabel(f: Food): string {
   const portion = f.su ? `${formatMacro(f.g > 0 ? f.g : 1)}${f.su}` : `${formatMacro(f.g || 0)}g`;
-  return `${f.n} · ${portion} · 蛋白 ${formatMacro(servingAmount(f, "p"))}g · ${formatMacro(servingAmount(f, "k"))}kcal`;
+  return `${f.n} · ${portion} · ${macroBrief(servingAmount(f, "k"), servingAmount(f, "c"), servingAmount(f, "p"), servingAmount(f, "f"))}`;
 }
 
 export function routineBaseName(name: string): string {
