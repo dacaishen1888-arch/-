@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import { CN_COUNT, CN_FOODS } from "../src/cnFoods";
+import { PROFILE_DEFAULT, addDays, calcTargets, parseWeekPlan, resolveDayKind, spendHint, targetsFor, todayRemain, type Entry } from "../src/logic";
+import { pinyinScore } from "../src/pinyin";
+
+const rice = CN_FOODS.find((f) => f[0] === "米饭(蒸)(均值)");
+const breast = CN_FOODS.find((f) => f[0] === "鸡胸脯肉");
+const egg = CN_FOODS.find((f) => f[0] === "蛋（鸡蛋，均值)");
+
+describe("composition table", () => {
+  it("keeps hundreds of foods and the published rice, chicken and egg rows", () => {
+    expect(CN_COUNT).toBeGreaterThanOrEqual(300);
+    expect(CN_FOODS).toHaveLength(CN_COUNT);
+    expect(rice).toEqual(["米饭(蒸)(均值)", 118, 2.6, 25.9, 0.3, "mifanzhengjunzhi", "mfzjz", "谷类"]);
+    expect(breast?.slice(0, 5)).toEqual(["鸡胸脯肉", 133, 19.4, 2.5, 5]);
+    expect(egg?.slice(0, 5)).toEqual(["蛋（鸡蛋，均值)", 143, 13.3, 2.8, 8.8]);
+  });
+  it("matches pinyin and initials without hiding a Chinese match", () => {
+    expect(pinyinScore("米饭(蒸)(均值)", "mifanzhengjunzhi", "mfzjz", "mifan")).toBeGreaterThan(0);
+    expect(pinyinScore("鸡胸脯肉", "jixiongpurou", "jxpr", "jxr")).toBeGreaterThan(0);
+    expect(pinyinScore("鸡胸脯肉", "jixiongpurou", "jxpr", "jx")).toBeGreaterThan(0);
+    expect(pinyinScore("鸡胸肉(熟)", undefined, undefined, "jixiong")).toBeGreaterThan(0);
+    expect(pinyinScore("米饭(熟)", undefined, undefined, "米饭")).toBe(0);
+  });
+});
+
+describe("weekday plan", () => {
+  it("uses the weekday targets on that day and keeps a manual kind", () => {
+    const plan = parseWeekPlan({ 3: { kind: "rest", kcal: 1800, cMin: 110, cMax: 130, f: 60 } });
+    expect(resolveDayKind("2026-12-16", {}, plan)).toBe("rest");
+    expect(targetsFor(PROFILE_DEFAULT, "2026-12-16", {}, plan)).toMatchObject({ kind: "rest", kcal: 1800, cMin: 110, cMax: 130, f: 60, pMin: 160 });
+    expect(resolveDayKind("2026-12-16", { "2026-12-16": "train" }, plan)).toBe("train");
+    expect(targetsFor(PROFILE_DEFAULT, "2026-12-16", { "2026-12-16": "train" }, plan).kcal).toBe(calcTargets(PROFILE_DEFAULT, "train").kcal);
+    expect(targetsFor(PROFILE_DEFAULT, "2026-12-17", {}, plan).kind).toBe("train");
+  });
+});
+
+describe("today remain", () => {
+  const tg = calcTargets(PROFILE_DEFAULT, "train");
+  it("counts protein at 160g and carbs at the floor", () => {
+    const open = todayRemain({ k: 1000, p: 159, c: 219, f: 20 }, tg);
+    expect(open.kcal.text).toBe(`还可吃 ${tg.kcal - 1000} kcal`);
+    expect(open.protein).toMatchObject({ hit: false, left: 1, text: "蛋白还剩 1g" });
+    expect(open.carbs).toMatchObject({ hit: false, left: 1, text: "碳水还剩 1g" });
+    const hit = todayRemain({ k: tg.kcal, p: 160, c: 220, f: 51 }, tg);
+    expect(hit.protein.hit).toBe(true);
+    expect(hit.carbs.hit).toBe(true);
+    expect(hit.fat.text).toBe("脂肪还剩 0g");
+  });
+});
+
+describe("expenditure hint", () => {
+  it("stays quiet before two weeks and does not invent a target change", () => {
+    const log: Record<string, Entry[]> = {};
+    for (let i = 0; i < 10; i++) log[addDays("2026-12-01", i)] = [{ id: i, meal: "午餐", name: "饭", grams: 100, k: 2000, p: 160, c: 200, f: 50 }];
+    expect(spendHint([{ date: "2026-12-01", w: 80 }, { date: "2026-12-10", w: 79.5 }], log, PROFILE_DEFAULT)).toBeNull();
+  });
+  it("estimates expenditure from the smoothed change and only suggests", () => {
+    const log: Record<string, Entry[]> = {};
+    for (let i = 0; i < 21; i++) log[addDays("2026-11-01", i)] = [{ id: i, meal: "午餐", name: "饭", grams: 100, k: 2100, p: 160, c: 220, f: 51 }];
+    const weights = [
+      { date: "2026-11-01", w: 82 },
+      { date: "2026-11-08", w: 81.4 },
+      { date: "2026-11-15", w: 80.8 },
+      { date: "2026-11-21", w: 80.2 },
+    ];
+    const hint = spendHint(weights, log, PROFILE_DEFAULT);
+    expect(hint).not.toBeNull();
+    expect(hint!.days).toBeGreaterThanOrEqual(14);
+    expect(hint!.avgIn).toBe(2100);
+    expect(hint!.spend).toBeGreaterThan(hint!.avgIn);
+    expect(hint!.adjust).toBe(100);
+    expect(hint!.text).toContain("上调约 100 kcal");
+    expect(hint!.text).toContain("不会改已经设好的目标");
+    const flat = spendHint([{ date: "2026-11-01", w: 80 }, { date: "2026-11-21", w: 80 }], log, PROFILE_DEFAULT);
+    expect(flat!.adjust).toBe(-150);
+    expect(flat!.text).toContain("下调约 150 kcal");
+  });
+});

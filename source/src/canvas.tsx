@@ -184,16 +184,48 @@ export function WeekBars({ days }: { days: { label: string; sub: string; kcal: n
     </div>
   );
 }
-export function LineChart({ points, ceiling, floor = 0, unit, labels }: { points: { label: string; value: number }[]; ceiling: number; floor?: number; unit?: string; labels?: [string, string?] }) {
+export function MacroBars({ title, unit, color, days }: { title: string; unit: string; color: string; days: { label: string; sub: string; value: number | null; target: number }[] }) {
+  const W = 340, H = 168, pl = 36, pr = 8, pt = 16, pb = 36;
+  const max = Math.max(1, ...days.map((d) => Math.max(d.target || 0, d.value || 0))) * 1.18;
+  const y = (v: number) => pt + (H - pb - pt) * (1 - v / max);
+  const slot = (W - pl - pr) / Math.max(1, days.length);
+  return (
+    <div style={{ ...card, background: "#1c1218", padding: 12 }} data-testid={`bars-${title}`}>
+      <div style={{ fontSize: 13, color: T.text.primary, fontWeight: 700, marginBottom: 4 }}>{`${title} · 一周`}</div>
+      <div style={{ display: "flex", gap: 10, fontSize: 11, color: T.text.secondary, marginBottom: 4 }}>
+        <span><i style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: color, marginRight: 6 }} />{title}</span>
+        <span><i style={{ display: "inline-block", width: 14, height: 0, borderTop: "2px solid #f6e7c1", marginRight: 6, verticalAlign: "middle" }} />当天目标</span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={`${title}近7天。浅色线是当天${title}目标`}>
+        {days.length > 0 && <path d={days.map((d, i) => { const cx = pl + i * slot + slot / 2; const yy = y(d.target); const half = slot * 0.42; if (i === 0) return `M ${cx - half} ${yy} H ${cx + half}`; const prev = y(days[i - 1].target); const mid = pl + (i - 0.5) * slot + slot / 2; return `M ${mid} ${prev} V ${yy} H ${cx + half}`; }).join(" ")} fill="none" stroke="#f6e7c1" strokeWidth="1.6" strokeLinejoin="round" />}
+        {days.map((d, i) => {
+          const x = pl + i * slot + slot * 0.22;
+          const bw = slot * 0.56;
+          const label = <text x={x + bw / 2} y={H - 18} fontSize="10" textAnchor="middle" fill="#f7f1ea">{d.label}</text>;
+          const sub = <text x={x + bw / 2} y={H - 6} fontSize="9" textAnchor="middle" fill="#cbb6c0">{d.sub}</text>;
+          if (d.value == null) return <g key={i}>{label}{sub}</g>;
+          return <g key={i}><rect x={x} y={y(d.value)} width={bw} height={Math.max(0, y(0) - y(d.value))} rx="3" fill={color} /><text x={x + bw / 2} y={Math.max(12, y(d.value) - 3)} fontSize="9" textAnchor="middle" fill="#fff">{d.value}</text>{label}{sub}</g>;
+        })}
+      </svg>
+      <p style={{ margin: "4px 0 0", fontSize: 11, color: "#cbb6c0" }}>{`浅色阶梯是当天${title}目标（${unit}）。训练日、有氧日、休息日可以不同。没记录的日子不画柱。`}</p>
+    </div>
+  );
+}
+export function LineChart({ points, trend, ceiling, floor = 0, unit, labels }: { points: { label: string; value: number }[]; trend?: { label: string; value: number }[]; ceiling: number; floor?: number; unit?: string; labels?: [string, string?] }) {
   const W = 340, H = 180, pl = 30, pb = 22, pt = 10, pr = 10;
   const x = (i: number) => pl + (W - pl - pr) * (points.length > 1 ? i / (points.length - 1) : 0.5);
   const y = (v: number) => pt + (H - pb - pt) * (1 - (v - floor) / Math.max(0.001, ceiling - floor));
   const d = points.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p.value)}`).join(" ");
+  const td = trend && trend.length > 1 ? trend.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p.value)}`).join(" ") : "";
   return (
     <div style={card}>
-      <div style={{ fontSize: 13, color: T.text.secondary, marginBottom: 8 }}>{labels?.[0]}{unit ? `（${unit}）` : ""}</div>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%">
+      <div style={{ fontSize: 13, color: T.text.secondary, marginBottom: 8, display: "flex", gap: 12, flexWrap: "wrap" }}>
+        <span><i style={{ display: "inline-block", width: 10, height: 10, borderRadius: 5, background: T.dataviz.categorical[0], marginRight: 6 }} />{labels?.[0]}{unit ? `（${unit}）` : ""}</span>
+        {td && <span><i style={{ display: "inline-block", width: 14, height: 0, borderTop: "2px solid #e3b34c", marginRight: 6, verticalAlign: "middle" }} />{labels?.[1] || "平滑"}</span>}
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={labels?.[0] || "趋势"}>
         {[floor, (floor + ceiling) / 2, ceiling].map((v, i) => <g key={i}><line x1={pl} x2={W - pr} y1={y(v)} y2={y(v)} stroke={T.border.subtle} /><text x={pl - 4} y={y(v) + 3} fontSize="10" textAnchor="end" fill={T.text.tertiary}>{Math.round(v * 10) / 10}</text></g>)}
+        {td && <path d={td} fill="none" stroke="#e3b34c" strokeWidth="2" />}
         <path d={d} fill="none" stroke={T.dataviz.categorical[0]} strokeWidth="2" />
         {points.map((p, i) => <g key={i}><circle cx={x(i)} cy={y(p.value)} r="3" fill={T.dataviz.categorical[0]} />{p.label && <text x={x(i)} y={H - 6} fontSize="10" textAnchor="middle" fill={T.text.tertiary}>{p.label}</text>}</g>)}
       </svg>

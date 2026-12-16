@@ -1,4 +1,4 @@
-export type Food = { n: string; k: number; p: number; c: number; f: number; g: number; u: string; t?: string; su?: string; mine?: boolean };
+export type Food = { n: string; k: number; p: number; c: number; f: number; g: number; u: string; t?: string; su?: string; mine?: boolean; py?: string; ini?: string };
 export type Entry = { id: number; meal: string; name: string; grams: number; k: number; p: number; c: number; f: number; qty?: number };
 export type Profile = {
   h: string; w: string; age: string; bf: string; act: string; def: string; wt?: string;
@@ -12,7 +12,7 @@ export type Profile = {
 };
 export type DayKind = "train" | "cardio" | "rest";
 export const PROFILE_DEFAULT: Profile = { h: "170", w: "80.1", age: "34", bf: "17.7", bmr: "1795", act: "1.6", def: "18" };
-export type Body = { date: string; w: number; waist: number };
+export type Body = { date: string; w: number; waist: number; bf?: number };
 export type Macros = { k: number; p: number; c: number; f: number };
 
 export const MEALS = ["早餐", "训练后", "午餐", "晚餐", "加餐"] as const;
@@ -73,10 +73,39 @@ export function asDayKind(trainOrKind: boolean | DayKind): DayKind {
   return trainOrKind ? "train" : "rest";
 }
 
-export function resolveDayKind(iso: string, overrides?: Record<string, string | undefined> | null): DayKind {
+export type WeekSlot = { kind?: DayKind; kcal?: number; pMin?: number; pMax?: number; cMin?: number; cMax?: number; f?: number };
+export type WeekPlan = Partial<Record<number, WeekSlot>>;
+
+const SLOT_NUM = ["kcal", "pMin", "pMax", "cMin", "cMax", "f"] as const;
+
+export function parseWeekPlan(raw: unknown): WeekPlan {
+  if (!raw || typeof raw !== "object") return {};
+  const out: WeekPlan = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const day = Number(key);
+    if (!Number.isInteger(day) || day < 0 || day > 6 || !value || typeof value !== "object") continue;
+    const src = value as Record<string, unknown>;
+    const slot: WeekSlot = {};
+    if (src.kind === "train" || src.kind === "cardio" || src.kind === "rest") slot.kind = src.kind;
+    for (const field of SLOT_NUM) {
+      const n = src[field];
+      if (typeof n === "number" && isFinite(n) && n >= 0) slot[field] = r0(n);
+    }
+    if (slot.kind || SLOT_NUM.some((field) => slot[field] != null)) out[day] = slot;
+  }
+  return out;
+}
+
+export function plannedKind(iso: string, plan?: WeekPlan | null): DayKind {
+  const kind = plan?.[weekday(iso)]?.kind;
+  if (kind === "train" || kind === "cardio" || kind === "rest") return kind;
+  return dayKindOf(iso);
+}
+
+export function resolveDayKind(iso: string, overrides?: Record<string, string | undefined> | null, plan?: WeekPlan | null): DayKind {
   const raw = overrides?.[iso];
   if (raw === "train" || raw === "cardio" || raw === "rest") return raw;
-  return dayKindOf(iso);
+  return plannedKind(iso, plan);
 }
 
 export function dayKindLabel(kind: DayKind): string {
@@ -155,6 +184,45 @@ export function calcTargets(pr: Profile, trainOrKind: boolean | DayKind = true) 
   const kcalDefault = kind === "cardio" && !fieldSet(cPick) && !fieldSet(fPick) ? 1880 : formula;
   const kcal = opt(kPick, kcalDefault);
   return { bmr: r0(bmr), bmrSource: source, lbm: Math.round(lbm * 10) / 10, tdee: r0(bmr * mult), kcal, p: pMin, pMin, pMax, pRef, c: cMin, cMin, cMax, cRef, f, kind };
+}
+
+export type DayTargets = ReturnType<typeof calcTargets>;
+
+function slotNum(v: number | undefined, fallback: number): number {
+  return typeof v === "number" && isFinite(v) && v >= 0 ? r0(v) : fallback;
+}
+
+/** Targets for one calendar day: weekday plan, then a manual kind for that date. */
+export function targetsFor(profile: Profile, iso: string, overrides?: Record<string, string | undefined> | null, plan?: WeekPlan | null): DayTargets {
+  const kind = resolveDayKind(iso, overrides, plan);
+  const base = calcTargets(profile, kind);
+  const slot = plan?.[weekday(iso)];
+  if (!slot || kind !== plannedKind(iso, plan)) return base;
+  let pMin = slotNum(slot.pMin, base.pMin);
+  let pMax = slotNum(slot.pMax, base.pMax);
+  if (pMax < pMin) { const swap = pMin; pMin = pMax; pMax = swap; }
+  let cMin = slotNum(slot.cMin, base.cMin);
+  let cMax = slotNum(slot.cMax, base.cMax);
+  if (cMax < cMin) { const swap = cMin; cMin = cMax; cMax = swap; }
+  return { ...base, kind, kcal: slotNum(slot.kcal, base.kcal), p: pMin, pMin, pMax, c: cMin, cMin, cMax, f: slotNum(slot.f, base.f) };
+}
+
+export type RemainLine = { name: string; left: number; hit: boolean; text: string };
+
+/** Protein hits at the floor (160g by default). Carbs hit at the lower bound. Fat remaining is until the cap. */
+export function todayRemain(tot: Macros, tg: Pick<TodayTargets, "kcal" | "pMin" | "cMin" | "f">): { kcal: RemainLine; protein: RemainLine; carbs: RemainLine; fat: RemainLine } {
+  const kLeft = r0(tg.kcal - tot.k);
+  const pLeft = Math.max(0, r0(tg.pMin - tot.p));
+  const cLeft = Math.max(0, r0(tg.cMin - tot.c));
+  const fLeft = r0(tg.f - tot.f);
+  const pHit = tot.p + 1e-6 >= tg.pMin;
+  const cHit = tot.c + 1e-6 >= tg.cMin;
+  return {
+    kcal: { name: "热量", left: kLeft, hit: kLeft >= 0, text: kLeft >= 0 ? `还可吃 ${kLeft} kcal` : `已超 ${-kLeft} kcal` },
+    protein: { name: "蛋白", left: pHit ? 0 : pLeft, hit: pHit, text: pHit ? "蛋白已达标" : `蛋白还剩 ${pLeft}g` },
+    carbs: { name: "碳水", left: cHit ? 0 : cLeft, hit: cHit, text: cHit ? "碳水已达标" : `碳水还剩 ${cLeft}g` },
+    fat: { name: "脂肪", left: Math.max(0, fLeft), hit: false, text: fLeft >= 0 ? `脂肪还剩 ${fLeft}g` : `脂肪已超 ${-fLeft}g` },
+  };
 }
 
 function storedNum(raw: string | undefined): number | null {
@@ -580,13 +648,13 @@ function groupAvg(rows: readonly DayStat[]): GroupAvg {
   return { days: rows.length, k: avgOf(rows, "k"), p: avgOf(rows, "p"), c: avgOf(rows, "c"), f: avgOf(rows, "f"), targetK: avgOf(rows, "targetK"), targetP: avgOf(rows, "targetP"), targetPMax: avgOf(rows, "targetPMax"), targetC: avgOf(rows, "targetC"), targetCMax: avgOf(rows, "targetCMax"), targetF: avgOf(rows, "targetF"), adherence };
 }
 
-export function analyzeDates(log: Record<string, readonly Entry[] | undefined>, dates: readonly string[], profile: Profile, saved?: Record<string, Partial<SavedDayTarget> | undefined>, kinds?: Record<string, string | undefined> | null): WindowStats {
+export function analyzeDates(log: Record<string, readonly Entry[] | undefined>, dates: readonly string[], profile: Profile, saved?: Record<string, Partial<SavedDayTarget> | undefined>, kinds?: Record<string, string | undefined> | null, plan?: WeekPlan | null): WindowStats {
   const days: DayStat[] = dates.map((date) => {
     const es = log[date] || [];
     const s = sumEntries(es);
-    const kind = resolveDayKind(date, kinds);
+    const recalc = targetsFor(profile, date, kinds, plan);
+    const kind = recalc.kind;
     const train = kind === "train";
-    const recalc = calcTargets(profile, kind);
     const keep = savedDayTarget(saved?.[date]);
     const targetK = keep ? keep.kcal : recalc.kcal;
     const targetPMin = keep ? keep.p : recalc.pMin;
@@ -631,8 +699,8 @@ export function analyzeDates(log: Record<string, readonly Entry[] | undefined>, 
   };
 }
 
-export function analyzeWindow(log: Record<string, readonly Entry[] | undefined>, end: string, profile: Profile, saved?: Record<string, Partial<SavedDayTarget> | undefined>, kinds?: Record<string, string | undefined> | null): WindowStats {
-  return analyzeDates(log, lastNDays(end, 7), profile, saved, kinds);
+export function analyzeWindow(log: Record<string, readonly Entry[] | undefined>, end: string, profile: Profile, saved?: Record<string, Partial<SavedDayTarget> | undefined>, kinds?: Record<string, string | undefined> | null, plan?: WeekPlan | null): WindowStats {
+  return analyzeDates(log, lastNDays(end, 7), profile, saved, kinds, plan);
 }
 
 export type WeekDayBalance = {
@@ -807,6 +875,54 @@ export function mergeSearchFoods(base: readonly Food[], mine: readonly Food[], h
     if (f) push(f);
   }
   return out;
+}
+
+export const KCAL_PER_KG = 7700;
+
+export type SpendHint = {
+  days: number;
+  loggedDays: number;
+  startW: number;
+  endW: number;
+  deltaKg: number;
+  perWeek: number;
+  avgIn: number;
+  spend: number;
+  targetAvg: number;
+  adjust: number;
+  text: string;
+};
+
+/** Estimate expenditure from smoothed weight and logged intake. Suggest only; never writes targets. Needs a 14-day span and at least 7 logged days. */
+export function spendHint(weights: readonly { date: string; w: number }[], log: Record<string, readonly { k: number }[] | undefined>, profile: Profile): SpendHint | null {
+  const pts = weights.filter((w) => w.w > 0).slice().sort((a, b) => a.date.localeCompare(b.date));
+  if (pts.length < 2) return null;
+  const smooth = movingAverage(pts.map((p) => ({ date: p.date, value: p.w })), 7);
+  const start = smooth[0];
+  const end = smooth[smooth.length - 1];
+  const days = dayDiff(start.date, end.date);
+  if (days < 14) return null;
+  let sum = 0;
+  let loggedDays = 0;
+  for (let i = 0; i <= days; i++) {
+    const es = log[addDays(start.date, i)];
+    if (!es?.length) continue;
+    sum += es.reduce((s, e) => s + (Number(e.k) || 0), 0);
+    loggedDays += 1;
+  }
+  if (loggedDays < 7) return null;
+  const avgIn = r0(sum / loggedDays);
+  const delta = end.value - start.value;
+  const perWeek = Math.round(delta / days * 7 * 100) / 100;
+  const spend = r0(avgIn - (delta / days) * KCAL_PER_KG);
+  const targetAvg = r0((calcTargets(profile, "train").kcal * 5 + calcTargets(profile, "cardio").kcal + calcTargets(profile, "rest").kcal) / 7);
+  const toward = r0(spend - 550 - targetAvg);
+  const stepped = Math.round(toward / 50) * 50;
+  const adjust = Math.abs(stepped) < 50 ? 0 : Math.max(-150, Math.min(150, stepped));
+  const pace = perWeek < 0 ? `下降 ${Math.abs(perWeek)} kg/周` : perWeek > 0 ? `上升 ${perWeek} kg/周` : "基本持平";
+  const dir = adjust > 0 ? `上调约 ${adjust} kcal` : adjust < 0 ? `下调约 ${-adjust} kcal` : "先不用改";
+  const text = `按最近 ${days} 天的平滑体重（${pace}）和其中 ${loggedDays} 天的平均摄入 ${avgIn} kcal，估算实际消耗约 ${spend} kcal/天。按每周约 0.5kg 的减重来对照，当前一周目标大约每天 ${targetAvg} kcal。建议每天热量${dir}。这只是提示，不会改已经设好的目标。1kg 按 ${KCAL_PER_KG} kcal 估算。`;
+  return { days, loggedDays, startW: start.value, endW: end.value, deltaKg: Math.round(delta * 100) / 100, perWeek, avgIn, spend, targetAvg, adjust, text };
 }
 
 export function movingAverage(points: { date: string; value: number }[], windowDays = 7): { date: string; value: number }[] {
