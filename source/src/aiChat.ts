@@ -1,8 +1,19 @@
 import { estimateKnown, foodsMatch, looksLikeLabel, parseUtterance, pendingFromLabel, type LocalHit } from "./commonFoods";
+import { parseMealLog, type MealFood, type MealLog } from "./parseMeal";
 import { formatShanghai, r0, type Food } from "./logic";
 
 export type AiCfg = { key: string; base: string; tm: string; vm: string };
-export const AI_DEF: AiCfg = { key: "", base: "https://open.bigmodel.cn/api/paas/v4", tm: "glm-4-flash", vm: "glm-4v-flash" };
+export const AI_DEF: AiCfg = { key: "", base: "https://open.bigmodel.cn/api/paas/v4", tm: "glm-4.7-flash", vm: "glm-4.6v-flash" };
+const RETIRED_MODEL: Record<string, string> = { "glm-4-flash": "glm-4.7-flash", "glm-4v-flash": "glm-4.6v-flash" };
+
+export function normalizeAi(cfg: AiCfg): AiCfg {
+  const tm = RETIRED_MODEL[cfg.tm] || cfg.tm || AI_DEF.tm;
+  const vm = RETIRED_MODEL[cfg.vm] || cfg.vm || AI_DEF.vm;
+  let base = (cfg.base || AI_DEF.base).trim().replace(/\/+$/, "");
+  base = base.replace(/\/chat\/completions$/i, "");
+  if (!/^https?:\/\//i.test(base)) base = AI_DEF.base;
+  return { ...cfg, base, tm, vm };
+}
 export const MEAL_SET = new Set(["早餐", "训练后", "午餐", "晚餐", "加餐"]);
 
 export type PendingFood = {
@@ -21,6 +32,7 @@ export type PendingFood = {
   baseCarbs: number;
   baseFat: number;
   missing?: boolean;
+  candidates?: string[];
 };
 
 export type TurnResult = {
@@ -58,8 +70,14 @@ export const LABEL_SYS = `你在读中国食品包装上的营养成分表。只
 - 只抄包装上印出来的字。读不到营养时 readable 为 false，能量和三大营养素为 null。`;
 
 export function loadAi(): AiCfg {
-  try { return { ...AI_DEF, ...JSON.parse(localStorage.getItem("fl_ai") || "{}") }; }
-  catch { return { ...AI_DEF }; }
+  try {
+    const saved = JSON.parse(localStorage.getItem("fl_ai") || "{}") as Partial<AiCfg>;
+    const cfg = normalizeAi({ ...AI_DEF, ...saved });
+    if ((saved.tm && saved.tm !== cfg.tm) || (saved.vm && saved.vm !== cfg.vm)) {
+      localStorage.setItem("fl_ai", JSON.stringify({ ...saved, tm: cfg.tm, vm: cfg.vm, base: cfg.base, key: saved.key || "" }));
+    }
+    return cfg;
+  } catch { return { ...AI_DEF }; }
 }
 
 let seq = 1;
@@ -347,18 +365,42 @@ function applyPortions(pending: PendingFood[], userText: string, reply: string):
   return { pending: next, applied };
 }
 
+function jsonCandidates(s: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const open = s[i];
+    if (open !== "{" && open !== "[") continue;
+    const close = open === "{" ? "}" : "]";
+    let depth = 0;
+    for (let j = i; j < s.length; j++) {
+      if (s[j] === open) depth++;
+      else if (s[j] === close) {
+        depth--;
+        if (depth === 0) { out.push(s.slice(i, j + 1)); break; }
+      }
+    }
+  }
+  return out;
+}
+
 function parseLoose(raw: string): unknown {
-  let s = String(raw || "").replace(/```(?:json)?/gi, "").replace(/[“”]/g, "\"").trim();
-  const a = s.indexOf("{"), b = s.lastIndexOf("}");
-  const c = s.indexOf("["), d = s.lastIndexOf("]");
-  if (a >= 0 && b > a && (c < 0 || a < c)) s = s.slice(a, b + 1);
-  else if (c >= 0 && d > c) s = s.slice(c, d + 1);
-  else throw new Error("AI返回内容无法解析");
-  s = s.replace(/,\s*([}\]])/g, "$1");
-  try { return JSON.parse(s); }
-  catch { /* trailing commas already removed; try quoted keys */ }
-  try { return JSON.parse(s.replace(/([{,]\s*)([A-Za-z_\u4e00-\u9fff][\w\u4e00-\u9fff]*)\s*:/g, "$1\"$2\":")); }
-  catch { throw new Error("AI返回内容无法解析"); }
+  const s = String(raw || "").replace(/```(?:json)?/gi, "").replace(/[“”]/g, "\"").trim();
+  const chunks = jsonCandidates(s);
+  if (!chunks.length) throw new Error("AI返回内容无法解析");
+  let fallback: unknown = null;
+  for (const chunk of chunks) {
+    const cleaned = chunk.replace(/,\s*([}\]])/g, "$1");
+    let value: unknown;
+    try { value = JSON.parse(cleaned); }
+    catch {
+      try { value = JSON.parse(cleaned.replace(/([{,]\s*)([A-Za-z_\u4e00-\u9fff][\w\u4e00-\u9fff]*)\s*:/g, "$1\"$2\":")); }
+      catch { continue; }
+    }
+    if (value && typeof value === "object" && !Array.isArray(value) && ("intent" in value || "items" in value || "pending" in value || "kind" in value || "reply" in value)) return value;
+    fallback = fallback ?? value;
+  }
+  if (fallback != null) return fallback;
+  throw new Error("AI返回内容无法解析");
 }
 
 function rowName(x: Record<string, unknown>): string {
@@ -421,8 +463,45 @@ function upsert(prev: PendingFood[], incoming: PendingFood[]): PendingFood[] {
 
 function keepUnmentioned(prev: PendingFood[], next: PendingFood[], userText: string): PendingFood[] {
   if (!/再加|加上|还要|再来|改成|改为|换成/.test(userText)) return next;
-  const extra = prev.filter((p) => !next.some((n) => normName(n.name) === normName(p.name)) && !userText.includes(p.name));
+  const extra = prev.filter((p) => !next.some((n) => foodsMatch(n.name, p.name) || normName(n.name) === normName(p.name)) && !userText.includes(p.name));
   return [...next, ...extra];
+}
+
+function pendingFromMeal(f: MealFood): PendingFood {
+  const item = pendingFromHit({ name: f.name, grams: f.grams, kcal: f.kcal, protein: f.protein, carbs: f.carbs, fat: f.fat, meal: f.meal, missing: f.missing });
+  if (f.candidates?.length) item.candidates = f.candidates;
+  return item;
+}
+
+function useLocal(local: MealLog): boolean {
+  if (local.kind === "clear" || local.kind === "remove") return true;
+  if (local.kind === "revise" && local.target && local.grams) return true;
+  if (!local.foods.length) return false;
+  return local.foods.some((f) => f.userMacros || f.matched || f.explicit);
+}
+
+function turnFromLocal(prev: PendingFood[], local: MealLog, userText: string, hinted: string | null): TurnResult {
+  if (local.kind === "clear") return { intent: "revise", pending: [], reply: "已清空待添加。饮食记录没有改动。", date: hinted };
+  if (local.kind === "remove") {
+    const next = prev.filter((p) => !local.names.some((n) => foodsMatch(p.name, n) || p.name.includes(n)));
+    return { intent: "revise", pending: next, reply: "已从待添加拿掉。饮食记录没有改动。", date: hinted };
+  }
+  if (local.kind === "revise" && local.target && local.grams) {
+    const next = [...prev];
+    const i = next.findIndex((p) => foodsMatch(p.name, local.target || ""));
+    if (i >= 0) next[i] = scalePending(withBase(next[i]), local.grams);
+    else if (local.foods[0]) next.push(pendingFromMeal(local.foods[0]));
+    return { intent: "revise", pending: next, reply: localSummary(next, true), date: hinted };
+  }
+  const items = local.foods.map(pendingFromMeal);
+  const keep = local.kind === "add" || /再加|加上|还要|再来/.test(userText);
+  const extra = keep ? prev.filter((p) => !items.some((n) => foodsMatch(n.name, p.name)) && !userText.includes(p.name)) : [];
+  const pending = [...items, ...extra];
+  const missed = items.filter((p) => p.missing);
+  const reply = missed.length
+    ? `没对上${missed.map((p) => `「${p.name}」`).join("")}，可以点下面接近的名字。点确认添加才会写入。`
+    : localSummary(pending, true);
+  return { intent: local.kind === "add" ? "revise" : "record", pending, reply, date: hinted };
 }
 
 export function pendingFromHit(hit: LocalHit, meal?: string): PendingFood {
@@ -459,6 +538,12 @@ export function fallbackTurn(prev: PendingFood[], userText: string, today: strin
   }
   const u = parseUtterance(userText, library);
   const hinted = u.kind === "question" ? null : dateHint(userText, today);
+  const meal = parseMealLog(userText, library);
+  if (meal.kind === "grams" && prev.length === 1 && meal.grams) {
+    const p = scalePending(prev[0], meal.grams);
+    return { intent: "revise", pending: [p], reply: `已按 ${meal.grams}g 估算 ${p.name}。点确认添加才会写入。`, date: hinted };
+  }
+  if (useLocal(meal)) return turnFromLocal(prev, meal, userText, hinted);
   if (u.kind === "question" || u.kind === "none") return null;
   if (u.kind === "clear") return { intent: "revise", pending: [], reply: "已清空待添加。饮食记录没有改动。", date: hinted };
   if (u.kind === "grams") {
@@ -509,6 +594,16 @@ export function resolveTurn(prev: PendingFood[], userText: string, raw: string, 
   const gavePortion = portionsFromText(userText).length > 0;
   const uttered = parseUtterance(userText, library);
   const utteredFood = (uttered.kind === "record" || uttered.kind === "add" || uttered.kind === "revise") && uttered.foods.length > 0;
+  const meal = parseMealLog(userText, library);
+  if (looksLikeLabel(userText)) {
+    const labeled = fallbackTurn(prev, userText, today, library);
+    if (labeled) return labeled;
+  }
+  if (meal.kind === "grams" && prev.length === 1 && meal.grams) {
+    const p = scalePending(withBase(prev[0]), meal.grams);
+    return { intent: "revise", pending: [p], reply: `已按 ${meal.grams}g 估算 ${p.name}。点确认添加才会写入。`, date: hinted };
+  }
+  if (local !== "question" && useLocal(meal)) return turnFromLocal(prev, meal, userText, hinted);
   if (local === "question" && !gavePortion) {
     let reply = "这是营养问题，我不会把它记成食物，也不会改饮食记录。";
     try {
@@ -516,10 +611,6 @@ export function resolveTurn(prev: PendingFood[], userText: string, raw: string, 
       if (peeked.reply) reply = peeked.reply;
     } catch { /* the question still must not become a food */ }
     return { intent: "chat", pending: prev, reply, date: null };
-  }
-  if (looksLikeLabel(userText)) {
-    const labeled = fallbackTurn(prev, userText, today, library);
-    if (labeled) return labeled;
   }
   let parsed: ReturnType<typeof parseModelPayload>;
   try { parsed = parseModelPayload(raw); }
@@ -572,29 +663,167 @@ export function buildChatMessages(pending: PendingFood[], history: ChatMsg[], us
 }
 
 export function chatRequestBody(model: string, messages: { role: string; content: unknown }[]) {
-  return { model, temperature: 0.2, messages };
+  return { model, temperature: 0.2, max_tokens: 2048, thinking: { type: "disabled" as const }, messages };
 }
 
-export async function callAiRaw(cfg: AiCfg, messages: { role: string; content: unknown }[], modelName?: string): Promise<string> {
-  if (!cfg.key || !cfg.key.trim()) throw new Error("还没有设置智谱 API Key，请到右上角设置填写（只保存在本机）");
-  const base = (cfg.base || AI_DEF.base).replace(/\/+$/, "");
-  const model = (modelName || cfg.tm || AI_DEF.tm).trim();
+export function explainAiFailure(status: number, body: string, key = ""): string {
+  let code = "";
+  let msg = "";
+  try {
+    const err = JSON.parse(body)?.error;
+    code = err?.code != null ? String(err.code) : "";
+    msg = String(err?.message || "");
+  } catch { msg = body.replace(/\s+/g, " ").trim().slice(0, 180); }
+  const secret = key.trim();
+  if (secret) msg = msg.split(secret).join("（Key 已隐藏）");
+  const head = code && code !== String(status) ? `智谱返回 HTTP ${status}（错误码 ${code}）` : `智谱返回 HTTP ${status}`;
+  const hint = code === "1003" ? " 本应用把 API Key 直接放在 Bearer 里，不另行签 JWT。请到智谱控制台复制一把新的 API Key。" : "";
+  const modelHint = /模型不存在|1211|unknown model/i.test(`${code} ${msg}`) ? " 文字请用 glm-4.7-flash，拍照请用 glm-4.6v-flash。" : "";
+  return `${head}${msg ? `：${msg}` : ""}${hint}${modelHint}`;
+}
+
+function contentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((p) => (p && typeof p === "object" && "text" in p ? String((p as { text?: string }).text || "") : "")).join("");
+}
+
+export async function callAiRaw(cfg: AiCfg, messages: { role: string; content: unknown }[], modelName?: string, opts?: { vision?: boolean; timeoutMs?: number }): Promise<string> {
+  const ready = normalizeAi(cfg);
+  if (!ready.key || !ready.key.trim()) throw new Error("还没有设置智谱 API Key。请到右上角设置填写，Key 只保存在本机。");
+  const model = (modelName || (opts?.vision ? ready.vm : ready.tm) || AI_DEF.tm).trim();
+  const useModel = RETIRED_MODEL[model] || model;
+  const body = chatRequestBody(useModel, messages);
   let r: Response;
   try {
-    r = await fetch(base + "/chat/completions", {
+    r = await fetch(ready.base + "/chat/completions", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.key}` },
-      body: JSON.stringify(chatRequestBody(model, messages)),
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${ready.key}` },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(opts?.timeoutMs ?? (opts?.vision ? 45000 : 25000)),
     });
-  } catch { throw new Error("网络错误，无法连接智谱服务"); }
-  if (r.status === 401 || r.status === 403) throw new Error("API Key 无效或无权限（401）");
-  if (r.status === 429) throw new Error("请求太频繁或额度不足（429）");
-  if (!r.ok) throw new Error(`智谱服务出错（${r.status}）`);
-  const j = await r.json().catch(() => null) as { choices?: { message?: { content?: unknown } }[] } | null;
-  const content = j?.choices?.[0]?.message?.content;
-  const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((p) => (p && typeof p === "object" && "text" in p ? String((p as { text?: string }).text || "") : "")).join("") : "";
-  if (!text.trim()) throw new Error("AI没有返回内容");
+  } catch (err) {
+    const name = err instanceof Error ? err.name : "";
+    if (name === "TimeoutError" || name === "AbortError") throw new Error("连接智谱超时。请检查网络后再试。文字记录可以先用内置食物表。");
+    throw new Error("连不上智谱。open.bigmodel.cn 在国内可直连；如果浏览器报跨域，是预检响应没有允许头，不是 Key 丢了。文字记录可以先用内置食物表。");
+  }
+  if (!r.ok) throw new Error(explainAiFailure(r.status, typeof r.text === "function" ? await r.text() : "", ready.key));
+  const j = await r.json().catch(() => null) as { choices?: { message?: { content?: unknown; reasoning_content?: unknown } }[] } | null;
+  const message = j?.choices?.[0]?.message;
+  const content = contentText(message?.content);
+  const reason = contentText(message?.reasoning_content);
+  const text = content.includes("{") ? content : (reason || content);
+  if (!text.trim()) throw new Error("智谱返回 HTTP 200，但没有正文。请再试一次。文字记录可以先用内置食物表。");
   return text;
+}
+
+export async function testZhipu(cfg: AiCfg): Promise<string> {
+  const ready = normalizeAi(cfg);
+  const text = await callAiRaw(ready, [{ role: "user", content: "只回复两个字：连通" }], ready.tm, { timeoutMs: 20000 });
+  const snippet = text.replace(/\s+/g, " ").trim().slice(0, 40);
+  return `已连通 ${ready.tm}，HTTP 200。模型回复：${snippet || "（空）"}`;
+}
+
+export const PHOTO_SYS = `你在看一张手机照片，只做两件事里的一件：认餐盘上的食物，或抄包装上的营养成分表。
+只输出严格 JSON，不要 markdown，不要解释。不要计算热量、蛋白、脂肪、碳水。
+如果是一餐或几种食物：
+{"kind":"foods","items":[{"name":"米饭","grams":200}]}
+规则：name 用常见中文食材名，不要写菜名当食物（鸭腿饭要拆成鸭腿、米饭，不要再输出“鸭腿饭”）。grams 是你估计的可食部克数。括号可写做法，如“鸭腿（去皮去骨）”。看不清的不要编。
+如果是包装营养成分表：
+{"kind":"label","name":"产品名","per":"100g","servingGrams":null,"energy":266,"energyUnit":"kJ","protein":3,"fat":3.8,"carbs":4.4}
+规则：energy 抄标签原数字。单位是千焦或 kJ 时 energyUnit 写 kJ，不要自己换成 kcal。读不到的数字写 null，不要写 0。每份有克数时写入 servingGrams。
+两样都不是：{"kind":"none"}`;
+
+type PhotoLabel = { name?: string; per?: string; servingGrams?: number | null; energy?: number | null; energyUnit?: string; protein?: number | null; fat?: number | null; carbs?: number | null };
+
+function photoJson(raw: string): Record<string, unknown> | null {
+  const cleaned = raw.replace(/```(?:json)?/gi, "").trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try { return JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>; }
+  catch { return null; }
+}
+
+function asNum(v: unknown): number | null {
+  if (typeof v === "number" && isFinite(v)) return v;
+  if (typeof v === "string" && v.trim()) {
+    const n = parseFloat(v);
+    return isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+export function pendingFromPhoto(raw: string, library?: readonly Food[], meal?: string): { pending: PendingFood[]; reply: string } {
+  const data = photoJson(raw);
+  if (!data) return { pending: [], reply: "模型返回的内容无法解析。请再拍一次，或改用文字记录。" };
+  const kind = String(data.kind || "");
+  const items = Array.isArray(data.items) ? data.items : Array.isArray(data.foods) ? data.foods : [];
+  if (kind === "label" || (kind !== "foods" && (data.energy != null || data.protein != null || data.fat != null || data.carbs != null))) {
+    const labeled = labelPending(data as PhotoLabel, meal);
+    const unitNote = /kj|千焦/i.test(String(data.energyUnit || "")) ? "标签上的千焦已÷4.184。" : "";
+    const reply = labeled.missing ? "营养成分表没读全，请补数字。没有按 0 千卡写入。" : `「${labeled.name}」按标签换算。${unitNote}可改克数，也能存为我的食物。点确认添加才会写入。`;
+    return { pending: [labeled], reply };
+  }
+  const parsed = items.map((it) => {
+    const row = it && typeof it === "object" ? it as Record<string, unknown> : {};
+    const name = String(row.name || "").trim();
+    const grams = asNum(row.grams) ?? 0;
+    return { name, grams };
+  }).filter((it) => it.name);
+  const kept = parsed.filter((it, i) => {
+    if (i !== 0 || parsed.length < 2) return true;
+    if (!/(饭|面|粉|汤|煲)$/.test(it.name)) return true;
+    return !parsed.slice(1).some((other) => it.name.includes(other.name.replace(/[（(].*$/, "").slice(0, 2)));
+  });
+  if (!kept.length || kind === "none") return { pending: [], reply: "这张照片没有认出食物或营养成分表。可以换一张，或改用文字记录。" };
+  const pending = kept.map((it) => photoFood(it.name, it.grams > 0 ? it.grams : 100, library, meal));
+  const missed = pending.filter((p) => p.missing).length;
+  const reply = missed
+    ? `认出 ${pending.length} 样。有 ${missed} 样没对上食物库，可以点下面接近的名字。营养是食物库估算，点确认添加才会写入。`
+    : `认出 ${pending.length} 样。热量和碳蛋脂按食物库估算，可改克数，点确认添加才会写入。`;
+  return { pending, reply };
+}
+
+function photoFood(name: string, grams: number, library: readonly Food[] | undefined, meal?: string): PendingFood {
+  const local = parseMealLog(`${name}${grams}g`, library).foods[0];
+  const hit = local && !local.missing ? local : null;
+  const item = hit ? pendingFromMeal({ ...hit, grams, meal }) : pendingFromMeal({ name, grams, kcal: 0, protein: 0, carbs: 0, fat: 0, meal, missing: true, candidates: local?.candidates, matched: false, userMacros: false, explicit: true });
+  item.source = "ai";
+  if (hit) {
+    const scaled = scalePending(withBase({ ...item, grams: hit.grams, kcal: hit.kcal, protein: hit.protein, carbs: hit.carbs, fat: hit.fat }), grams);
+    return { ...scaled, meal: meal || scaled.meal, candidates: undefined, missing: false };
+  }
+  return { ...item, meal: meal || item.meal, grams, missing: true };
+}
+
+function labelPending(raw: PhotoLabel, meal?: string): PendingFood {
+  const basis = /份/.test(String(raw.per || "")) && raw.servingGrams ? Number(raw.servingGrams) : 100;
+  const energy = asNum(raw.energy);
+  const unit = String(raw.energyUnit || "");
+  const kcal100 = energy == null ? null : (/kj|千焦/i.test(unit) ? energy / 4.184 : energy);
+  const protein = asNum(raw.protein);
+  const carbs = asNum(raw.carbs);
+  const fat = asNum(raw.fat);
+  const grams = raw.servingGrams && raw.servingGrams > 0 ? Number(raw.servingGrams) : basis;
+  const readable = kcal100 != null || protein != null || carbs != null || fat != null;
+  const m = basis > 0 ? grams / basis : 1;
+  const p = (protein || 0) * m;
+  const c = (carbs || 0) * m;
+  const f = (fat || 0) * m;
+  const k = kcal100 != null ? kcal100 * m : p * 4 + c * 4 + f * 9;
+  return withBase({
+    id: newPendingId(),
+    name: String(raw.name || "").trim() || "包装食品",
+    grams,
+    kcal: readable ? k : 0,
+    protein: protein == null ? 0 : p,
+    carbs: carbs == null ? 0 : c,
+    fat: fat == null ? 0 : f,
+    meal,
+    source: "table",
+    missing: !readable,
+  });
 }
 
 export type AiItem = { name: string; grams: number; kcal: number; protein: number; carbs: number; fat: number };

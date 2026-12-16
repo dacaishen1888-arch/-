@@ -16,7 +16,7 @@ describe("chat turns do not write food by themselves", () => {
     expect(msgs.filter((m) => m.role !== "system")).toHaveLength(3);
     const long = Array.from({ length: 8 }, (_, i) => ({ role: "user" as const, content: `h${i}` }));
     expect(buildChatMessages([], long, "再加鸡蛋").filter((m) => m.role === "user")).toHaveLength(7);
-    expect(Object.keys(chatRequestBody("glm-4-flash", msgs)).sort()).toEqual(["messages", "model", "temperature"]);
+    expect(Object.keys(chatRequestBody("glm-4.7-flash", msgs)).sort()).toEqual(["max_tokens", "messages", "model", "temperature", "thinking"]);
   });
   it("turns a nutrition question into chat even if the model returns foods", () => {
     const prev = [rice()];
@@ -34,19 +34,19 @@ describe("chat turns do not write food by themselves", () => {
         { name: "鸡蛋", grams: 50, kcal: 72, protein: 6.5, carbs: 0.7, fat: 4.5 },
       ],
     }), "2026-11-08");
-    expect(first.pending.map((p) => p.name)).toEqual(["米饭", "鸡蛋"]);
+    expect(first.pending.map((p) => p.name)).toEqual(["米饭(熟)", "鸡蛋(整个)"]);
     expect(first.pending[1].grams).toBe(100);
     expect(first.pending[1].kcal).toBe(144);
     const revised = resolveTurn(first.pending, "米饭改成150克", JSON.stringify({
       intent: "revise", reply: "米饭改为150克", pending: [{ name: "米饭", grams: 150, kcal: 232, protein: 5.2, carbs: 52, fat: 0.6 }],
     }), "2026-11-08");
-    expect(revised.pending.map((p) => p.name)).toEqual(["米饭", "鸡蛋"]);
+    expect(revised.pending.map((p) => p.name)).toEqual(["米饭(熟)", "鸡蛋(整个)"]);
     expect(revised.pending[0].grams).toBe(150);
     expect(revised.pending[0].kcal).toBeCloseTo(174, 5);
     const added = resolveTurn([rice()], "再加两个鸡蛋", JSON.stringify({
       intent: "revise", reply: "加上鸡蛋", pending: [egg()],
     }), "2026-11-08");
-    expect(added.pending.map((p) => p.name)).toEqual(["鸡蛋", "米饭"]);
+    expect(added.pending.map((p) => p.name)).toEqual(["鸡蛋(整个)", "米饭"]);
   });
   it("uses the built-in table when the model response is garbage", () => {
     const prev = [rice()];
@@ -138,9 +138,9 @@ describe("milk nutrition and stated grams", () => {
     const eggItem = turn.pending.find((p) => p.name.includes("蛋"));
     expect(riceItem?.grams).toBe(200);
     expect(Math.round(riceItem?.kcal || 0)).toBe(232);
-    expect(eggItem?.grams).toBe(100);
-    expect(Math.round(eggItem?.kcal || 0)).toBe(144);
-    expect(eggItem?.protein).toBeGreaterThan(10);
+    expect(eggItem?.grams).toBe(50);
+    expect(Math.round(eggItem?.kcal || 0)).toBe(72);
+    expect(eggItem?.protein).toBeGreaterThan(5);
   });
   it("understands everyday portions, typos, and a pasted label without a model", () => {
     const meal = resolveTurn([], "午餐一碗饭、两个鸡旦、一掌肉", "not json", "2026-11-12");
@@ -170,7 +170,8 @@ describe("callAiRaw", () => {
     const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body));
       expect(JSON.stringify(body)).not.toContain("test-key");
-      expect(Object.keys(body).sort()).toEqual(["messages", "model", "temperature"]);
+      expect(body.thinking).toEqual({ type: "disabled" });
+      expect(body.model).toBe("glm-4.7-flash");
       expect((init.headers as Record<string, string>).Authorization).toBe("Bearer test-key");
       return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "{\"intent\":\"chat\",\"reply\":\"ok\",\"pending\":null}" } }] }) };
     });
