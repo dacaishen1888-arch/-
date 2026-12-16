@@ -56,6 +56,8 @@ const NICK: Record<string, string[]> = {
   鱼: ["鲈鱼", "草鱼"],
   鸡蛋清: ["鸡蛋白"],
   蛋清: ["鸡蛋白"],
+  豆干: ["豆腐干"],
+  香干: ["豆腐干"],
   白米饭: ["米饭"],
   水煮蛋: ["鸡蛋"],
   煮蛋: ["鸡蛋"],
@@ -137,7 +139,11 @@ function catalog(library?: readonly Food[]): Cat[] {
   }
   for (const [alias, targets] of Object.entries(NICK)) {
     const host = targets.map((t) => list.find((c) => c.keys.includes(normKey(t)) || c.name.startsWith(t))).find(Boolean);
-    if (host && !host.keys.includes(alias)) host.keys.push(alias);
+    if (!host) continue;
+    if (!host.keys.includes(alias)) host.keys.push(alias);
+    for (const other of list) {
+      if (other !== host && other.name === alias) other.keys = other.keys.filter((k) => k !== alias);
+    }
   }
   return list;
 }
@@ -240,9 +246,18 @@ function hasMacro(m: Macros): boolean {
   return m.k != null || m.p != null || m.c != null || m.f != null;
 }
 
+function notedName(raw: string): string {
+  const notes: string[] = [];
+  const base = raw.replace(/[（(]([^）)]*)[）)]/g, (_all, note: string) => { notes.push(note); return ""; }).replace(/\s+/g, "").trim();
+  const note = notes.join("");
+  if (/去皮/.test(note) && /鸭/.test(base)) return "鸭胸脯肉";
+  return base || raw.trim();
+}
+
 function realize(name: string, qty: Qty, macros: Macros, meal: string | undefined, cats: Cat[]): MealFood {
+  const query = notedName(name);
   const explicit = qty.mass || !!qty.unit;
-  const ranked = name ? rankMatch(cats, name) : [];
+  const ranked = query ? rankMatch(cats, query) : [];
   const best = ranked[0];
   const matched = !!best && best.score >= 78;
   const cat = matched ? best.cat : null;
@@ -274,7 +289,7 @@ function realize(name: string, qty: Qty, macros: Macros, meal: string | undefine
   }
   const candidates = matched ? undefined : ranked.slice(0, 4).map((x) => x.cat.name);
   return {
-    name: userMacros || !cat ? name : cat.name,
+    name: userMacros || !cat ? query : cat.name,
     grams,
     kcal,
     protein,
@@ -289,19 +304,35 @@ function realize(name: string, qty: Qty, macros: Macros, meal: string | undefine
   };
 }
 
+function loosen(text: string): string {
+  return text
+    .replace(/(\d+(?:\.\d+)?\s*(?:千克|公斤|kg|毫升|ml|克|g|个|只|份|碗|勺|匙|片|根|杯|掌|拳|块|把|盒|袋|瓶))(?=[\u4e00-\u9fffA-Za-z])/gi, "$1 ")
+    .replace(/(?<=[\u4e00-\u9fff])[:：](?=[\u4e00-\u9fff])/g, " ");
+}
+
+function isDishTitle(name: string, later: string[]): boolean {
+  const base = name.replace(/[（(][^）)]*[）)]/g, "").trim();
+  if (base.length < 2 || /\d/.test(base)) return false;
+  if (/(?:饭|面|粉|汤|煲|套餐|盖浇|米线|拉面|炒饭|拌饭|饺子|馄饨|沙拉|便当|盒饭|盖饭)$/.test(base)) return true;
+  return later.some((raw) => {
+    const other = raw.replace(/[（(][^）)]*[）)]/g, "").replace(/\d.*$/, "").trim();
+    return other.length >= 2 && (base.includes(other) || other.includes(base));
+  });
+}
+
 function splitPieces(text: string): string[] {
-  const rough = text.split(/[、,，;；]|\s*(?:\+|和|与|跟|以及|还有)\s*/).map((s) => s.trim()).filter(Boolean);
+  const rough = loosen(text).split(/[、,，;；]|\s*(?:\+|和|与|跟|以及|还有)\s*/).map((s) => s.trim()).filter(Boolean);
   const out: string[] = [];
   for (const part of rough) {
     const tokens = part.split(/\s+/).filter(Boolean);
     if (tokens.length <= 1) { out.push(part); continue; }
     let cur = "";
     const onlyQty = (t: string) => new RegExp(COUNT_UNIT, "i").test(t) || /^\d+(?:\.\d+)?\s*(g|克|ml|毫升|kg|千克)?$/i.test(t);
-    const hasQty = (t: string) => /\d/.test(t) || new RegExp(CN).test(t);
     for (const token of tokens) {
       if (!cur) { cur = token; continue; }
-      if (hasQty(cur) && !onlyQty(cur) && /^[\u4e00-\u9fffA-Za-z]/.test(token)) { out.push(cur); cur = token; }
-      else cur = `${cur} ${token}`;
+      if (onlyQty(cur)) { cur = `${cur} ${token}`; continue; }
+      if (/^[\u4e00-\u9fffA-Za-z]/.test(token) && !onlyQty(token)) { out.push(cur); cur = token; continue; }
+      cur = `${cur} ${token}`;
     }
     if (cur) out.push(cur);
   }
@@ -326,9 +357,19 @@ function mealChunks(text: string): { meal?: string; text: string }[] {
   return chunks.filter((c) => c.text.trim());
 }
 
+function explicitPiece(piece: string): boolean {
+  const qty = parseQty(cleanLead(pullMacros(piece).rest));
+  return qty.mass || !!qty.unit;
+}
+
 function foodsFrom(text: string, cats: Cat[], meal?: string): MealFood[] {
+  const segments = splitPieces(text);
+  const later = segments.slice(1);
+  const pieces = segments.length > 1 && !explicitPiece(segments[0]) && later.some(explicitPiece) && isDishTitle(segments[0], later)
+    ? later
+    : segments;
   const out: MealFood[] = [];
-  for (const piece of splitPieces(text)) {
+  for (const piece of pieces) {
     const line = piece.trim();
     if (!line) continue;
     if (MACRO_LINE.test(line)) {

@@ -114,4 +114,23 @@ describe("spoken meal text", () => {
     expect(bar.foods).toHaveLength(1);
     expect(bar.foods[0].name).toBe("蛋白棒");
   });
+
+  it("treats a dish name as a title and splits ingredients that are stuck together", () => {
+    const text = "鸭腿饭 鸭腿（去皮去骨）100g 米饭300g   青菜30g豆干20g  鸡蛋50g";
+    const foods = go(text).foods;
+    expect(foods.map((f) => f.name)).toEqual(["鸭胸脯肉", "米饭(熟)", "小白菜", "豆腐干(均值)", "鸡蛋(整个)"]);
+    expect(foods.map((f) => f.grams)).toEqual([100, 300, 30, 20, 50]);
+    expect(foods[0].kcal).toBeCloseTo(91, 5);
+    expect(foods[0].protein).toBeCloseTo(15, 5);
+    expect(foods[0].carbs).toBeCloseTo(4, 5);
+    expect(foods[0].fat).toBeCloseTo(1.5, 5);
+    expect(foods[1].kcal).toBeCloseTo(348, 5);
+    expect(foods[2].kcal).toBeCloseTo(5.1, 5);
+    expect(foods[3].kcal).toBeCloseTo(28.6, 5);
+    expect(foods[4].kcal).toBeCloseTo(72, 5);
+    const bowl = go("牛肉面 面条200g 牛肉80g").foods;
+    expect(bowl.map((f) => f.name)).toEqual(["面条(煮熟)", "瘦牛肉(熟)"]);
+    expect(bowl.map((f) => f.grams)).toEqual([200, 80]);
+    expect(go("鸡蛋 米饭200克").foods.map((f) => f.name)).toEqual(["鸡蛋(整个)", "米饭(熟)"]);
+  });
 });
