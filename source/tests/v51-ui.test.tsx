@@ -16,12 +16,14 @@ describe("v51 surfaces", () => {
   it("shows today's remaining macros and applies a weekday plan edit", () => {
     render(<App />);
     fireEvent.change(screen.getByLabelText("日期"), { target: { value: "2026-12-16" } });
-    const summary = screen.getByTestId("today-summary");
-    expect(summary.textContent).toContain("还可吃 2115 kcal");
-    expect(summary.textContent).toContain("蛋白");
-    expect(summary.textContent).toContain("还剩 160g");
-    expect(summary.textContent).toContain("还剩 220g");
-    expect(within(summary).getByText("还剩 51g")).toBeTruthy();
+    expect(screen.queryByTestId("today-summary")).toBeNull();
+    const analysis = screen.getByTestId("today-analysis");
+    expect(analysis.textContent).toContain("还可吃2115");
+    expect(analysis.textContent).toContain("还差160g");
+    expect(analysis.textContent).toContain("还差220g");
+    expect(analysis.textContent).toContain("还可吃51g");
+    expect(within(analysis).getByRole("button", { name: "一周计划" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: /热量/ }).textContent || "").not.toContain("还可以吃");
     fireEvent.click(screen.getByRole("button", { name: "📈 数据分析" }));
     fireEvent.click(screen.getByRole("button", { name: "🗓 计划" }));
     const wed = screen.getByTestId("plan-3");
@@ -29,7 +31,7 @@ describe("v51 surfaces", () => {
     fireEvent.click(within(wed).getByRole("button", { name: "休息" }));
     expect(wed.textContent).toContain("休息日·低碳");
     fireEvent.click(screen.getByRole("button", { name: "🔥 今日" }));
-    expect(screen.getByTestId("today-summary").textContent).toContain("还可吃 1725 kcal");
+    expect(screen.getByTestId("today-analysis").textContent).toContain("还可吃1725");
     expect(screen.getByTestId("day-type").getAttribute("data-kind")).toBe("rest");
     expect(screen.getByTestId("day-type").getAttribute("data-manual")).toBe("0");
   });

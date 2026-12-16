@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { type ChangeEvent, useRef, Page, Section, Text, Grid, Input, Select, Button, Segmented, Rows, Table, LineChart, MacroBars, WeekBars, Properties, Callout, NumberedList, Toggle, Steps, Floating, Fragment, useGrokTheme, useState, useEffect, useMemo } from "grok/canvas";
-import { MEALS, PROFILE_DEFAULT, QTY_CHIPS, WHEY_DOSE, WHEY_NOTE, WHEY_SCOOP, addDays, addSeparateRoutines, analyzeWindow, applyQty, calcTargets, carbWhy, clampQty, migrateProteinTargets, migrateWheySupplement, dayDiff, dayKindLabel, dayKindOf, dayKindShort, dueReminders, entryFromFood, entryFromSupplement, fatLeftLabel, foodFromEntry as foodFromEntryEx, formatMacro, formatQty, holdPress, isBaseFoodName, isSameFoodName, macroBrief, markReminderSeen, mergeSearchFoods, movingAverage, myFoodLabel, needsTrainCarb, parseWeekPlan, pickReminder, plannedKind, proteinBand, r0, resolveDayKind, scaleEntryGrams, scaleEntryKcal, seenReminders, servingAmount, shanghaiClock, shanghaiToday, spendHint, streakCount, suggestMeal, targetsFor, todayAnalysis, todayRemain, weekBalance, weekday, weekDates, mondayOf, analyzeDates, weeklyDeficit, type Body, type DayKind, type Entry, type Food, type HoldEvent, type HoldState, type Profile, type Reminder, type SavedDayTarget, type WeekPlan, type WeekSlot } from "./logic";
+import { MEALS, PROFILE_DEFAULT, QTY_CHIPS, WHEY_DOSE, WHEY_NOTE, WHEY_SCOOP, addDays, addSeparateRoutines, analyzeWindow, applyQty, calcTargets, carbWhy, clampQty, migrateProteinTargets, migrateWheySupplement, dayDiff, dayKindLabel, dayKindOf, dayKindShort, dueReminders, entryFromFood, entryFromSupplement, fatLeftLabel, foodFromEntry as foodFromEntryEx, formatMacro, formatQty, holdPress, isBaseFoodName, isSameFoodName, macroBrief, markReminderSeen, mergeSearchFoods, movingAverage, myFoodLabel, needsTrainCarb, parseWeekPlan, pickReminder, plannedKind, proteinBand, r0, resolveDayKind, scaleEntryGrams, scaleEntryKcal, seenReminders, servingAmount, shanghaiClock, shanghaiToday, spendHint, streakCount, suggestMeal, targetsFor, todayAnalysis, weekBalance, weekday, weekDates, mondayOf, analyzeDates, weeklyDeficit, type Body, type DayKind, type Entry, type Food, type HoldEvent, type HoldState, type Profile, type Reminder, type SavedDayTarget, type WeekPlan, type WeekSlot } from "./logic";
 import { CN_COUNT, CN_FOODS, CN_SOURCE } from "./cnFoods";
 import { capturePage, deliverShot } from "./sharePage";
 import { pinyinScore } from "./pinyin";
@@ -1338,7 +1338,6 @@ export default function App() {
   const entries: Entry[] = log[date] || [];
   const tot = entries.reduce((a: { k: number; p: number; c: number; f: number }, e: Entry) => ({ k: a.k + e.k, p: a.p + e.p, c: a.c + e.c, f: a.f + e.f }), { k: 0, p: 0, c: 0, f: 0 });
   const coach = todayAnalysis(tot, tg, train, shanghaiClock(new Date()).h);
-  const remain = todayRemain(tot, tg);
   const nudgeRef = useRef<{ log: typeof log; profile: Profile; today: string; remindOn: boolean; dayKinds: Record<string, DayKind>; weekPlan: WeekPlan }>({ log, profile, today, remindOn, dayKinds, weekPlan });
   nudgeRef.current = { log, profile, today, remindOn, dayKinds, weekPlan };
   useEffect(() => {
@@ -1659,13 +1658,6 @@ export default function App() {
           <div className="ct-chead"><h2 className="ct-ctitle">今日圆环</h2><span className={`ct-cycle ${kind}`} data-testid="day-type" data-kind={kind} data-manual={dayKinds[date] ? "1" : "0"}>{`${dayKindLabel(kind)}${dayKinds[date] ? "·手动" : ""}`}</span></div>
           <div className="ct-kinds" role="group" aria-label="今日类型">{(["train", "cardio", "rest"] as DayKind[]).map((k) => <button type="button" key={k} className={`${k}${kind === k ? " on" : ""}`} aria-pressed={kind === k} onClick={() => pickKind(k)}>{dayKindLabel(k)}</button>)}</div>
           {kind === "train" && weekday(date) === 3 && <p className="ct-leg" data-testid="leg-note">{`周三练腿，碳水可以靠上限 ${tg.cMax}g，热量仍是训练日。`}</p>}
-          <div className="ct-sum" data-testid="today-summary">
-            <div className={`ct-sum-k${remain.kcal.left < 0 ? " over" : ""}`}><b>{remain.kcal.text}</b><small>{dayKindLabel(kind)}</small></div>
-            <div className="ct-sum-row">
-              {([remain.protein, remain.carbs, remain.fat] as const).map((line) => <div key={line.name} className={line.hit ? "hit" : ""} data-macro={line.name} data-hit={line.hit ? "1" : "0"}><span>{line.name}</span><b>{line.text.replace(line.name, "")}</b></div>)}
-            </div>
-            <button type="button" className="ct-planlink" onClick={() => { setTab("trend"); setSub("plan"); window.scrollTo(0, 0); }}>一周计划</button>
-          </div>
           <ActRings tot={tot} tg={tg} streak={streak} />
         </div>}
       {tab === "log" && <div className="ct-card ct-ana" data-testid="today-analysis">
@@ -1674,6 +1666,7 @@ export default function App() {
             {coach.lines.map((l) => <div key={l.name} className={`ct-chip ${l.tone}`} data-macro={l.name} data-must={l.must ? "1" : "0"} data-done={l.done ? "1" : "0"} aria-label={l.text}><span>{l.name}{l.must && !l.done ? <em className="ct-bi">必</em> : null}</span><b>{l.chip}</b>{l.tone === "must" && l.name === "蛋白" ? <small className="ct-floor">到下限</small> : l.tone === "must" && l.name === "碳水" ? <small className="ct-floor">到最低</small> : null}</div>)}
           </div>
           <p className="ct-advice" data-testid="today-advice">{coach.advice}</p>
+          <button type="button" className="ct-planlink" onClick={() => { setTab("trend"); setSub("plan"); window.scrollTo(0, 0); }}>一周计划</button>
         </div>}
 
       {tab === "add" && (<Fragment>
@@ -2343,8 +2336,7 @@ function ActRings({ tot, tg, streak }: { tot: { k: number; p: number; c: number;
     ["蛋白", "g", tot.p, tg.pMin, "#f0c85a", "#c4922a", "#e3b34c"],
     ["碳水", "g", tot.c, tg.cMin, "#f0c4ea", "#b46ec0", "#e7b0e4"],
     ["脂肪", "g", tot.f, tg.f, "#ffb086", "#d4784a", "#ffc4a2"]];
-  const over = tot.k > tg.kcal;
-  const RR = (i: number) => OR - W / 2 - i * (W + 2);
+    const RR = (i: number) => OR - W / 2 - i * (W + 2);
   return <svg width="100%" viewBox={`0 0 ${VW} ${VH}`} style={{ display: "block", maxWidth: 420, margin: "0 auto" }} role="img" aria-label={`热量 ${Math.round(tot.k)}/${tg.kcal}，蛋白 ${Math.round(tot.p)}/${proteinBand(tg.pMin, tg.pMax)}g，碳水 ${Math.round(tot.c)}/${proteinBand(tg.cMin, tg.cMax)}g，脂肪 ${Math.round(tot.f)}/${tg.f}g`}>
     <defs>
       {rows.map((r, i) => <linearGradient key={i} id={`rg${i}`} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={r[5]} /><stop offset="1" stopColor={r[4]} /></linearGradient>)}
@@ -2378,8 +2370,6 @@ function ActRings({ tot, tg, streak }: { tot: { k: number; p: number; c: number;
         </text>
       </g>;
     })}
-    <text data-testid="left" x={cx} y={cy - 4} textAnchor="middle" dominantBaseline="central" fontSize={24} fontWeight={800} fill={over ? "#ff5c6a" : "#fff"} style={{ fontVariantNumeric: "tabular-nums" }}>{Math.round(Math.abs(tg.kcal - tot.k))}</text>
-    <text x={cx} y={cy + 15} textAnchor="middle" dominantBaseline="central" fontSize={10} fill={over ? "#ff5c6a" : "rgba(255,255,255,.72)"}>{over ? "超出 kcal" : "还可以吃"}</text>
     {streak > 0 && (() => {
       const left = LX, top = 90, bw = 118, bh = 30, bx = (left + VW) / 2 - bw / 2, by = (top + VH) / 2 - bh / 2;
       return <g>
