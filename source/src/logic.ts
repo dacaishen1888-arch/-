@@ -1,3 +1,4 @@
+import { noteLocalDataChanged } from "./syncBus";
 export type Food = { n: string; k: number; p: number; c: number; f: number; g: number; u: string; t?: string; su?: string; mine?: boolean; py?: string; ini?: string };
 export type Entry = { id: number; meal: string; name: string; grams: number; k: number; p: number; c: number; f: number; qty?: number };
 export type Profile = {
@@ -457,6 +458,7 @@ export function markReminderSeen(date: string, id: string, kv: ReminderStore): v
   const dates = Object.keys(all).sort();
   while (dates.length > 21) { const drop = dates.shift(); if (drop) delete all[drop]; }
   kv.setItem("fl_remind_seen", JSON.stringify(all));
+  noteLocalDataChanged();
 }
 
 export function sumEntries(es: readonly { k: number; p: number; c: number; f: number }[]): Macros {

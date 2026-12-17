@@ -6,6 +6,9 @@ import { capturePage, deliverShot } from "./sharePage";
 import { pinyinScore } from "./pinyin";
 import { AiChat } from "./AiChat";
 import { entriesFromPending, loadAi, pendingToFood, testZhipu, type AiCfg } from "./aiChat";
+import { AccountSync, SyncDot } from "./accountSync";
+import { installCloudSync, SYNC_APPLY_EVENT } from "./sync";
+import { noteLocalDataChanged } from "./syncBus";
 
 type SuppItem = { n: string; dose: string; k: number; p: number; c: number; f: number };
 const DEF_SUPP: SuppItem[] = [{ n: "乳清蛋白", dose: WHEY_DOSE, ...WHEY_SCOOP }, { n: "肌酸 5g", dose: "", k: 0, p: 0, c: 0, f: 0 }, { n: "锌镁片", dose: "", k: 0, p: 0, c: 0, f: 0 }];
@@ -1000,7 +1003,7 @@ const INK = "#1a1008";
 const MEAL_I: Record<string, string> = { "早餐": "🌅", "训练后": "💪", "午餐": "☀️", "晚餐": "🌙", "加餐": "🍎" };
 
 function load<T>(key: string, def: T): T { try { const s = localStorage.getItem(key); return s ? (JSON.parse(s) as T) : def; } catch (e) { return def; } }
-function save(key: string, v: unknown): void { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* ignore */ } }
+function save(key: string, v: unknown): void { try { localStorage.setItem(key, JSON.stringify(v)); noteLocalDataChanged(); } catch (e) { /* ignore */ } }
 function initialSupp(): SuppItem[] {
   const stored = load<SuppItem[]>("fl_supp_list", DEF_SUPP);
   try {
@@ -1310,7 +1313,7 @@ export default function App() {
   useEffect(() => save("fl_profile_v2", profile), [profile]);
   useEffect(() => save("fl_day_kind", dayKinds), [dayKinds]);
   useEffect(() => save("fl_week_plan", weekPlan), [weekPlan]);
-  useEffect(() => { try { localStorage.setItem("fl_remind", remindOn ? "1" : "0"); } catch (e) { /* ignore */ } }, [remindOn]);
+  useEffect(() => { try { localStorage.setItem("fl_remind", remindOn ? "1" : "0"); noteLocalDataChanged(); } catch (e) { /* ignore */ } }, [remindOn]);
   useEffect(() => save("fl_log", log), [log]);
   useEffect(() => save("fl_body", body), [body]);
   const [water, setWater] = useState<Record<string, number>>(() => load<Record<string, number>>("fl_water", {}));
@@ -1393,6 +1396,34 @@ export default function App() {
     document.addEventListener("visibilitychange", onVis);
     return () => { document.removeEventListener("visibilitychange", onVis); window.clearTimeout(timer); };
   }, [remindOn]);
+  useEffect(() => {
+    const json = <T,>(v: string | null, d: T): T => { if (v == null || v === "") return d; try { return JSON.parse(v) as T; } catch { return d; } };
+    const onApply = (ev: Event) => {
+      const patch = (ev as CustomEvent<Record<string, string | null>>).detail || {};
+      if ("fl_profile_v2" in patch) setProfile({ ...PROFILE_DEFAULT, ...json<Partial<Profile>>(patch.fl_profile_v2, {}) });
+      if ("fl_day_kind" in patch) {
+        const raw = json<Record<string, string>>(patch.fl_day_kind, {});
+        const out: Record<string, DayKind> = {};
+        Object.entries(raw).forEach(([k, v]) => { if (v === "train" || v === "cardio" || v === "rest") out[k] = v; });
+        setDayKinds(out);
+      }
+      if ("fl_remind" in patch) setRemindOn(patch.fl_remind !== "0");
+      if ("fl_log" in patch) setLog(json<Record<string, Entry[]>>(patch.fl_log, {}));
+      if ("fl_body" in patch) setBody(json<Body[]>(patch.fl_body, []));
+      if ("fl_week_plan" in patch) setWeekPlan(parseWeekPlan(json(patch.fl_week_plan, {})));
+      if ("fl_myfoods" in patch) setMyFoods(json<Food[]>(patch.fl_myfoods, []));
+      if ("fl_water" in patch) setWater(json<Record<string, number>>(patch.fl_water, {}));
+      if ("fl_supp" in patch) setSupp(json<Record<string, string[]>>(patch.fl_supp, {}));
+      if ("fl_tpl" in patch) setTpls(json<Record<string, Entry[]>>(patch.fl_tpl, {}));
+      if ("fl_tpl_def" in patch) { const d = json<{ train?: string; rest?: string }>(patch.fl_tpl_def, {}); setTplDef({ train: d.train || "", rest: d.rest || "" }); }
+      if ("fl_supp_list" in patch) { const list = json<SuppItem[] | null>(patch.fl_supp_list, null); if (Array.isArray(list)) setSuppList(list); }
+      if ("fl_water_btns" in patch) { const btns = json<number[] | null>(patch.fl_water_btns, null); if (Array.isArray(btns)) setWaterBtns(btns); }
+      if ("fl_day_targets" in patch) setSavedTargets(json<Record<string, Partial<SavedDayTarget>>>(patch.fl_day_targets, {}));
+    };
+    window.addEventListener(SYNC_APPLY_EVENT, onApply);
+    const stop = installCloudSync();
+    return () => { window.removeEventListener(SYNC_APPLY_EVENT, onApply); stop(); };
+  }, []);
 
   const historyEntries = useMemo(() => Object.keys(log).sort().reverse().flatMap((d: string) => [...(log[d] || [])].reverse()), [log]);
   const FOODS: Food[] = useMemo(() => mergeSearchFoods([...BASE, ...CN_LIB], myFoods, historyEntries), [myFoods, historyEntries]);
@@ -1532,7 +1563,7 @@ export default function App() {
     }
     setBk(""); flash(merge ? "✓ 已合并导入" : "✓ 已覆盖导入"); };
   const onFile = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files && e.target.files[0]; if (!f) return; f.text().then(doImport); e.target.value = ""; };
-  const savedTargets = useMemo(() => load<Record<string, Partial<SavedDayTarget>>>("fl_day_targets", {}), []);
+  const [savedTargets, setSavedTargets] = useState<Record<string, Partial<SavedDayTarget>>>(() => load<Record<string, Partial<SavedDayTarget>>>("fl_day_targets", {}));
   const ana = useMemo(() => analyzeWindow(log, date, profile, savedTargets, dayKinds, weekPlan), [log, date, profile, savedTargets, dayKinds, weekPlan]);
   const streak = streakCount(log, today);
   const bodyW = body.filter((b: Body) => b.w > 0).slice(-30), bodyWa = body.filter((b: Body) => b.waist > 0).slice(-30);
@@ -1672,7 +1703,7 @@ export default function App() {
   };
   const shareIcon = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12" /><path d="M7 8l5-5 5 5" /><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" /></svg>;
   return (
-    <Page action={tab !== "settings" ? <span style={{ display: "flex", gap: 8 }}>{(tab === "log" || tab === "trend") && <button type="button" className="ct-gear" data-share-hide="1" aria-label="分享长图" onClick={shareShot}>{shareIcon}</button>}<button className="ct-gear" aria-label="设置" onClick={() => { setPrevTab(tab === "add" ? "log" : tab); setTab("settings"); window.scrollTo(0, 0); }}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg></button></span> : undefined} title={tab === "log" ? "今日" : tab === "trend" ? "数据分析" : tab === "add" ? "添加" : "设置"} summary=" " width="column" lang="zh-Hans">
+    <Page action={tab !== "settings" ? <span style={{ display: "flex", gap: 8, alignItems: "center" }}><SyncDot />{(tab === "log" || tab === "trend") && <button type="button" className="ct-gear" data-share-hide="1" aria-label="分享长图" onClick={shareShot}>{shareIcon}</button>}<button className="ct-gear" aria-label="设置" onClick={() => { setPrevTab(tab === "add" ? "log" : tab); setTab("settings"); window.scrollTo(0, 0); }}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg></button></span> : undefined} title={tab === "log" ? "今日" : tab === "trend" ? "数据分析" : tab === "add" ? "添加" : "设置"} summary=" " width="column" lang="zh-Hans">
       <style>{CSS}</style>
       <div className="ct-stack">
       {tab === "log" && <p className="ct-hsub" style={{ marginTop: -4 }}>{`${date} · ${dayKindLabel(kind)}${dayKinds[date] ? " · 手动" : ""}`}</p>}
@@ -1975,7 +2006,8 @@ export default function App() {
 
       {((tab === "trend" && sub === "tips") || tab === "settings") && (
       <Fragment>
-      {tab === "settings" && <div className="ct-pagehead" style={{ alignItems: "center" }}><div style={{ display: "flex", alignItems: "center", gap: 10 }}><button type="button" onClick={() => setTab(prevTab)} aria-label="返回" style={{ minHeight: 36, padding: "6px 12px", borderRadius: 18, border: "none", background: "rgba(255,255,255,.08)", color: "#eee", fontSize: 15, cursor: "pointer" }}>‹ 返回</button><div><h1 className="ct-htitle" style={{ fontSize: 28 }}>设置</h1></div></div></div>}
+      {tab === "settings" && <div className="ct-pagehead" style={{ alignItems: "center" }}><div style={{ display: "flex", alignItems: "center", gap: 10 }}><button type="button" onClick={() => setTab(prevTab)} aria-label="返回" style={{ minHeight: 36, padding: "6px 12px", borderRadius: 18, border: "none", background: "rgba(255,255,255,.08)", color: "#eee", fontSize: 15, cursor: "pointer" }}>‹ 返回</button><div><h1 className="ct-htitle" style={{ fontSize: 28 }}>设置</h1></div><SyncDot /></div></div>}
+      {tab === "settings" && <AccountSync />}
       {tab === "settings" && <Section heading="提醒">
         <Toggle label="打开时提醒" value={remindOn} onChange={setRemindOn} />
         <Text>回到前台时，按当前时间和今天的进度轻提醒一次。同一条每天只出现一次，大约 6 秒后消失。</Text>
@@ -1985,7 +2017,7 @@ export default function App() {
       </Section>}
 
       {tab === "settings" && <Section heading="数据备份">
-        <Text>数据只存在本机浏览器。Safari 和主屏幕图标的数据互不相通，换设备或换入口前请先导出。</Text>
+        <Text>不登录时数据只在本机。Safari 和主屏幕图标的存储可能不通，登录同一邮箱后会合并。智谱 Key 不会上传，也不在备份里。</Text>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           <Btn label="导出备份（下载文件）" variant="primary" onClick={doExport} />
           <Btn label="复制备份文本" onClick={doCopy} />
@@ -2183,6 +2215,8 @@ select.ct-mini{width:88px}
 .ct-mine>button:first-child{flex:1 1 auto;min-width:0;text-align:left;line-height:1.35;padding-top:8px;padding-bottom:8px}
 .ct-seg{position:sticky;top:env(safe-area-inset-top);z-index:30;background:#10080d;padding:6px 0}.ct-seg>div{width:100%;align-self:stretch!important;box-sizing:border-box;display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))}.ct-seg button{padding:0 4px!important;font-size:13px!important}
 .ct-gear{display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border-radius:18px;border:.5px solid rgba(255,255,255,.14);background:rgba(255,255,255,.08);color:rgba(235,235,245,.6);cursor:pointer;transition:background .15s,color .15s;-webkit-tap-highlight-color:transparent}.ct-gear:active{background:rgba(255,255,255,.16);color:rgba(235,235,245,.85)}
+.ct-syncdot{display:inline-block;width:8px;height:8px;border-radius:99px;background:#8e8e93;box-shadow:0 0 0 2px rgba(0,0,0,.35);flex:none}
+.ct-syncdot.ok{background:#3dcc7a}.ct-syncdot.pending,.ct-syncdot.syncing{background:#e3b34c}.ct-syncdot.error{background:#ff5a5a}
 .ct-more summary{min-height:44px;display:flex;align-items:center;color:#9a9a9a;cursor:pointer}
 .ct-metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
 .ct-metric{background:#261820;border-radius:16px;padding:12px 14px;min-width:0}

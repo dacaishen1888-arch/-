@@ -1,0 +1,17 @@
+{
+  "name": "kcal-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "AUTH_PEPPER=test-pepper-not-a-secret vitest run",
+    "types": "wrangler types",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.12.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.0",
+    "wrangler": "^4.175.0"
+  }
+}

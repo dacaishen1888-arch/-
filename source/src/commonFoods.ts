@@ -1,4 +1,5 @@
 import { WHEY_SCOOP, type Food } from "./logic";
+import { noteLocalDataChanged } from "./syncBus";
 
 export const KJ_PER_KCAL = 4.184;
 
@@ -585,6 +586,7 @@ export function rememberBarcode(code: string, food: BarHit): void {
     const mem = JSON.parse(localStorage.getItem(BAR_KEY) || "{}") as Record<string, BarHit>;
     mem[cc] = food;
     localStorage.setItem(BAR_KEY, JSON.stringify(mem));
+    noteLocalDataChanged();
   } catch { /* ignore */ }
 }
 

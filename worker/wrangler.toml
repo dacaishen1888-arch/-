@@ -1,0 +1,38 @@
+name = "kcal-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-17"
+compatibility_flags = ["nodejs_compat"]
+# 国内访问不走 workers.dev。有自定义域名时 Wrangler 默认也会关掉 workers.dev，这里写死。
+workers_dev = false
+preview_urls = false
+
+# 部署前把 database_id 换成 `wrangler d1 create kcal-db` 打印的 id。
+[[d1_databases]]
+binding = "DB"
+database_name = "kcal-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# 只绑定这个主机名。不要加 workers.dev 路由。
+[[routes]]
+pattern = "kcal-api.9527.pro"
+custom_domain = true
+
+# 发给任意外部邮箱（需要 Workers Paid）。不要设置 destination_address，否则只能发给固定地址。
+[[send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["noreply@9527.pro"]
+
+[secrets]
+required = ["AUTH_PEPPER"]
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.01
