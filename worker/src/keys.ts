@@ -16,6 +16,8 @@ const DOC = new Set([
   "fl_profile_v35",
   "fl_supp_whey_v46",
   "ct_barcodes_v47",
+  "fl_goal_pace",
+  "fl_adapt_undo",
 ]);
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;

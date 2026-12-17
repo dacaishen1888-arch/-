@@ -9,6 +9,7 @@ import { entriesFromPending, loadAi, pendingToFood, testZhipu, type AiCfg } from
 import { AccountSync, SyncDot } from "./accountSync";
 import { installCloudSync, SYNC_APPLY_EVENT } from "./sync";
 import { noteLocalDataChanged } from "./syncBus";
+import { applyProposal, inferTdee, parseAdaptUndo, parseGoalPace, proposeWeek, type AdaptUndo, type GoalPace } from "./adaptive";
 
 type SuppItem = { n: string; dose: string; k: number; p: number; c: number; f: number };
 const DEF_SUPP: SuppItem[] = [{ n: "乳清蛋白", dose: WHEY_DOSE, ...WHEY_SCOOP }, { n: "肌酸 5g", dose: "", k: 0, p: 0, c: 0, f: 0 }, { n: "锌镁片", dose: "", k: 0, p: 0, c: 0, f: 0 }];
@@ -1292,6 +1293,8 @@ export default function App() {
   const [waist, setWaist] = useState<string>("");
   const [bfIn, setBfIn] = useState<string>("");
   const [weekPlan, setWeekPlan] = useState<WeekPlan>(() => parseWeekPlan(load("fl_week_plan", {})));
+  const [goalPace, setGoalPace] = useState<GoalPace>(() => parseGoalPace(load("fl_goal_pace", null)));
+  const [adaptUndo, setAdaptUndo] = useState<AdaptUndo | null>(() => parseAdaptUndo(load("fl_adapt_undo", null)));
   const [shot, setShot] = useState<{ url: string; name: string } | null>(null);
   const [plan, setPlan] = useState<string>("train");
   const [tab, setTab] = useState<string>("log");
@@ -1313,6 +1316,8 @@ export default function App() {
   useEffect(() => save("fl_profile_v2", profile), [profile]);
   useEffect(() => save("fl_day_kind", dayKinds), [dayKinds]);
   useEffect(() => save("fl_week_plan", weekPlan), [weekPlan]);
+  useEffect(() => save("fl_goal_pace", goalPace), [goalPace]);
+  useEffect(() => save("fl_adapt_undo", adaptUndo), [adaptUndo]);
   useEffect(() => { try { localStorage.setItem("fl_remind", remindOn ? "1" : "0"); noteLocalDataChanged(); } catch (e) { /* ignore */ } }, [remindOn]);
   useEffect(() => save("fl_log", log), [log]);
   useEffect(() => save("fl_body", body), [body]);
@@ -1419,6 +1424,8 @@ export default function App() {
       if ("fl_supp_list" in patch) { const list = json<SuppItem[] | null>(patch.fl_supp_list, null); if (Array.isArray(list)) setSuppList(list); }
       if ("fl_water_btns" in patch) { const btns = json<number[] | null>(patch.fl_water_btns, null); if (Array.isArray(btns)) setWaterBtns(btns); }
       if ("fl_day_targets" in patch) setSavedTargets(json<Record<string, Partial<SavedDayTarget>>>(patch.fl_day_targets, {}));
+      if ("fl_goal_pace" in patch) setGoalPace(parseGoalPace(json(patch.fl_goal_pace, null)));
+      if ("fl_adapt_undo" in patch) setAdaptUndo(parseAdaptUndo(json(patch.fl_adapt_undo, null)));
     };
     window.addEventListener(SYNC_APPLY_EVENT, onApply);
     const stop = installCloudSync();
@@ -1534,7 +1541,7 @@ export default function App() {
   const recent = useMemo(() => { const seen = new Set<string>(); const out: Entry[] = []; Object.keys(log).sort().reverse().forEach((d: string) => [...(log[d] || [])].reverse().forEach((e: Entry) => { if (out.length < 8 && !seen.has(e.name)) { seen.add(e.name); out.push(e); } })); return out; }, [log]);
   const frequent = useMemo(() => { const map = new Map<string, { e: Entry; n: number }>(); Object.keys(log).sort().forEach((d: string) => (log[d] || []).forEach((e: Entry) => { const key = e.name.replace(/\s*×[\d.]+$/, ""); const cur = map.get(key); if (cur) { cur.n += 1; cur.e = e; } else map.set(key, { e, n: 1 }); })); return [...map.values()].filter((x) => x.n >= 2).sort((a, b) => b.n - a.n).slice(0, 8).map((x) => x.e); }, [log]);
   const [freqOpen, setFreqOpen] = useState<boolean>(true);
-  const KEYS = ["fl_profile_v2", "fl_log", "fl_body", "fl_myfoods", "fl_water", "fl_supp", "fl_tpl", "fl_tpl_def", "fl_supp_list", "fl_water_btns", "fl_day_kind", "fl_week_plan"];
+  const KEYS = ["fl_profile_v2", "fl_log", "fl_body", "fl_myfoods", "fl_water", "fl_supp", "fl_tpl", "fl_tpl_def", "fl_supp_list", "fl_water_btns", "fl_day_kind", "fl_week_plan", "fl_goal_pace", "fl_adapt_undo"];
   const backupText = () => { const o: Record<string, unknown> = { app: "我的卡路里", v: 3, at: new Date().toISOString() }; KEYS.forEach((k: string) => { o[k] = load<unknown>(k, null); }); return JSON.stringify(o); };
   const doExport = () => { try { const b = new Blob([backupText()], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `我的卡路里备份-${today}.json`; document.body.appendChild(a); a.click(); a.remove(); flash("已导出备份文件"); } catch (e) { flash("下载失败，请用复制文本"); } };
   const doCopy = () => { const t = backupText(); setBk(t); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => flash("已复制到剪贴板"), () => flash("请长按下方文本框手动复制")); };
@@ -1554,12 +1561,16 @@ export default function App() {
       if (Array.isArray(o.fl_water_btns)) setWaterBtns((B: number[]) => [...B, ...(g("fl_water_btns") as number[]).filter((x: number) => !B.includes(x))]);
       if (o.fl_day_kind && typeof o.fl_day_kind === "object") setDayKinds((K) => ({ ...(g("fl_day_kind") as Record<string, DayKind>), ...K }));
       if (o.fl_week_plan && typeof o.fl_week_plan === "object") setWeekPlan((P: WeekPlan) => ({ ...parseWeekPlan(o.fl_week_plan), ...P }));
+      if (o.fl_goal_pace) setGoalPace((P: GoalPace) => P.mode ? P : parseGoalPace(o.fl_goal_pace));
+      if (o.fl_adapt_undo && !adaptUndo) setAdaptUndo(parseAdaptUndo(o.fl_adapt_undo));
     } else {
       if (o.fl_profile_v2) setProfile(g("fl_profile_v2")); if (o.fl_log) setLog(g("fl_log")); if (o.fl_body) setBody(g("fl_body")); if (o.fl_myfoods) setMyFoods(g("fl_myfoods"));
       if (o.fl_water) setWater(g("fl_water")); if (o.fl_supp) setSupp(g("fl_supp")); if (o.fl_tpl) setTpls(g("fl_tpl")); if (o.fl_tpl_def) setTplDef(g("fl_tpl_def"));
       if (Array.isArray(o.fl_supp_list)) setSuppList(g("fl_supp_list")); if (Array.isArray(o.fl_water_btns)) setWaterBtns(g("fl_water_btns"));
       if (o.fl_day_kind && typeof o.fl_day_kind === "object") setDayKinds(g("fl_day_kind"));
       if (o.fl_week_plan && typeof o.fl_week_plan === "object") setWeekPlan(parseWeekPlan(o.fl_week_plan));
+      if (o.fl_goal_pace) setGoalPace(parseGoalPace(o.fl_goal_pace));
+      if ("fl_adapt_undo" in o) setAdaptUndo(parseAdaptUndo(o.fl_adapt_undo));
     }
     setBk(""); flash(merge ? "✓ 已合并导入" : "✓ 已覆盖导入"); };
   const onFile = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files && e.target.files[0]; if (!f) return; f.text().then(doImport); e.target.value = ""; };
@@ -1571,6 +1582,20 @@ export default function App() {
   const maWa = movingAverage(bodyWa.map((b: Body) => ({ date: b.date, value: b.waist }))).map((b) => ({ date: b.date, w: 0, waist: b.value }));
   const rate = (() => { if (maW.length < 2) return null; const a = maW[0], b = maW[maW.length - 1]; const days = dayDiff(a.date, b.date); if (days < 6) return null; const perWk = (a.w - b.w) / days * 7; return { kg: +perWk.toFixed(2), pct: +(perWk / a.w * 100).toFixed(2) }; })();
   const hint = useMemo(() => spendHint(body, log, profile), [body, log, profile]);
+  const tdeeRead = useMemo(() => inferTdee(body.filter((b: Body) => b.w > 0), log, profile, dayKinds, weekPlan), [body, log, profile, dayKinds, weekPlan]);
+  const proposal = useMemo(() => proposeWeek(profile, weekPlan, tdeeRead, goalPace, today), [profile, weekPlan, tdeeRead, goalPace, today]);
+  const applyAdapt = () => {
+    if (!proposal.ok) return;
+    setAdaptUndo({ at: today, plan: weekPlan });
+    setWeekPlan(applyProposal(weekPlan, proposal.days));
+    flash("已应用本周目标，可以撤销");
+  };
+  const undoAdapt = () => {
+    if (!adaptUndo) return;
+    setWeekPlan(parseWeekPlan(adaptUndo.plan));
+    setAdaptUndo(null);
+    flash("已撤销目标调整");
+  };
   const lbl = (arr: Body[], i: number) => { const step = Math.max(1, Math.ceil(arr.length / 6)); return i === 0 || i === arr.length - 1 || i % step === 0 ? arr[i].date.slice(5) : ""; };
 
   const inp: Record<string, string | number> = { minHeight: 44, boxSizing: "border-box", padding: "8px 10px", borderRadius: 10, border: `1px solid ${th.border.default}`, background: th.bg.base, color: th.text.primary, fontSize: 16, flex: "1 1 140px", minWidth: 0 };
@@ -1909,7 +1934,22 @@ export default function App() {
 
       {tab === "trend" && <div className="ct-seg"><Segmented options={[{ value: "ana", label: "📈 分析" }, { value: "plan", label: "🗓 计划" }, { value: "body", label: "⚖️ 体重" }, { value: "tips", label: "💡 建议" }]} value={sub} onChange={(v: string) => { setSub(v); window.scrollTo(0, 0); }} /></div>}
       {tab === "trend" && sub === "ana" && (
-      <Fragment><div className="ct-card" data-testid="ana-card" data-end={date} data-logged={loggedN} data-avgk={ana.avgKLogged} data-over={ana.overCount}>
+      <Fragment>
+      <div className="ct-card" data-testid="adapt-card">
+        <div className="ct-chead"><h2 className="ct-ctitle">自动调目标</h2><span className="ct-cycle">{weekday(today) === 1 ? "本周一" : "每周一复查"}</span></div>
+        <p className="ct-note">{weekday(today) === 1 ? "今天是周一。下面这一句是按平滑体重和实际摄入反推的，点应用才会改碳循环。" : "今天不是周一。数字按最新记录现算，建议每周一再看一次。点应用才会改。"}</p>
+        <div className="ct-kinds" role="group" aria-label="目标速度">
+          {([["cut", "减重"], ["hold", "维持"], ["bulk", "增肌"]] as const).map(([mode, label]) => <button type="button" key={mode} className={goalPace.mode === mode ? "train on" : "train"} aria-pressed={goalPace.mode === mode} onClick={() => setGoalPace(parseGoalPace({ mode, pct: goalPace.pct || (mode === "bulk" ? 0.25 : 0.5) }))}>{label}</button>)}
+        </div>
+        {goalPace.mode !== "hold" && <label className="ct-pf"><span>{goalPace.mode === "cut" ? "每周减重 %" : "每周增重 %"}</span><input aria-label="每周百分比" inputMode="decimal" defaultValue={String(goalPace.pct)} key={`${goalPace.mode}-${goalPace.pct}`} onBlur={(ev: { target: { value: string } }) => setGoalPace(parseGoalPace({ mode: goalPace.mode, pct: parseFloat(ev.target.value) }))} /></label>}
+        <p className="ct-advice" data-testid="adapt-why">{proposal.sentence}</p>
+        {proposal.ok && <div className="ct-days">{proposal.days.map((day) => <p key={day.weekday} className="ct-note">{`周${WEEKDAYS[day.weekday]} · ${dayKindLabel(day.kind)} · ${day.kcal} kcal · 蛋白 ${proteinBand(day.pMin, day.pMax)}g · 碳水 ${proteinBand(day.cMin, day.cMax)}g · 脂肪 ${day.f}g`}</p>)}</div>}
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          {proposal.ok && <Btn label="应用" variant="primary" onClick={applyAdapt} />}
+          {adaptUndo && <Btn label="撤销" onClick={undoAdapt} />}
+        </div>
+      </div>
+      <div className="ct-card" data-testid="ana-card" data-end={date} data-logged={loggedN} data-avgk={ana.avgKLogged} data-over={ana.overCount}>
         <div className="ct-chead"><h2 className="ct-ctitle">{`近7天 · ${ana.days[0] ? `${Number(ana.days[0].date.slice(5, 7))}月${Number(ana.days[0].date.slice(8))}日` : ""} 至 ${Number(date.slice(5, 7))}月${Number(date.slice(8))}日`}</h2></div>
         <div className="ct-seg2" role="group" aria-label="分析范围"><button type="button" className={weekOn ? "" : "on"} aria-pressed={!weekOn} onClick={() => setWeekOn(false)}>每日</button><button type="button" className={weekOn ? "on" : ""} aria-pressed={weekOn} onClick={() => setWeekOn(true)}>一周</button></div>
         {weekOn ? <WeekPanel log={log} profile={profile} saved={savedTargets} kinds={dayKinds} plan={weekPlan} today={today} onPick={(iso) => { setDate(iso); setWeekOn(false); }} /> : <div data-testid="day-view">

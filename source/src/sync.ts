@@ -8,6 +8,7 @@ export const SEP = "\u001f";
 export const DOC_KEYS = [
   "fl_profile_v2", "fl_myfoods", "fl_tpl", "fl_tpl_def", "fl_supp_list", "fl_water_btns", "fl_week_plan",
   "fl_remind", "fl_remind_seen", "fl_day_targets", "fl_profile_v29", "fl_profile_v35", "fl_supp_whey_v46", "ct_barcodes_v47",
+  "fl_goal_pace", "fl_adapt_undo",
 ] as const;
 export const SPLIT_KEYS = ["fl_log", "fl_body", "fl_water", "fl_supp", "fl_day_kind"] as const;
 export const TOP_KEYS = [...DOC_KEYS, ...SPLIT_KEYS];
