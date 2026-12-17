@@ -27,7 +27,7 @@ const card = { border: `1px solid ${T.border.default}`, borderRadius: 16, paddin
 
 export function Page({ title, summary, action, children }: { title: string; summary?: string; width?: string; lang?: string; action?: ReactNode; children?: ReactNode }) {
   return (
-    <div data-ct-page style={{ maxWidth: 720, margin: "0 auto", padding: "calc(12px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 0 calc(14px + env(safe-area-inset-left))", boxSizing: "border-box", fontFamily: T.font.family, color: T.text.primary, background: "#10080d" }}>
+    <div data-ct-page style={{ maxWidth: 720, margin: "0 auto", padding: "calc(12px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(104px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left))", boxSizing: "border-box", fontFamily: T.font.family, color: T.text.primary, background: "#10080d" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 12, margin: "4px 0 6px", minHeight: 44 }}>
         <h1 style={{ fontSize: 24, margin: 0, flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{title}</h1>
         {action && <div style={{ flex: "none" }}>{action}</div>}
