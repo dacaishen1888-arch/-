@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { API_BASE, SEP, canonicalTop, createSyncEngine, explode, memoryStorage, mergeCells, stableStringify, topFromCells, validSyncKey, type Queued, type StorageLike } from "../src/sync";
+import { API_BASE, EXPLICIT_DEL_KEY, SEP, canonicalTop, createSyncEngine, explode, memoryStorage, mergeCells, noteLiftEntriesDeleted, noteLogEntriesDeleted, restoreLogEntries, stableStringify, topFromCells, validSyncKey, type Queued, type StorageLike } from "../src/sync";
 
 function entry(id: number, name: string) {
   return { id, meal: "午餐", name, grams: 100, k: 116, p: 2.6, c: 25.9, f: 0.3 };
@@ -76,6 +76,7 @@ describe("sync merge", () => {
     now += 5000;
     const left = JSON.parse(A.getItem("fl_log") || "{}") as Record<string, { id: number }[]>;
     left["2026-12-01"] = left["2026-12-01"].filter((item) => item.id !== 1);
+    noteLogEntriesDeleted("2026-12-01", [1], A);
     A.setItem("fl_log", JSON.stringify(left));
     await a.sync();
     await b.sync();
@@ -199,4 +200,208 @@ describe("sync merge", () => {
     expect(readIds(storage)).toEqual([1, 2]);
   });
 
+  it("restores a partly missing food log instead of deleting it from the cloud", async () => {
+    let now = 1_700_000_000_000;
+    const items = new Map<string, Queued>();
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/auth/verify")) return Response.json({ token: "b".repeat(64), refreshToken: "c".repeat(64), expiresAt: now + 3_600_000, email: "a@b.cn", isAdmin: false });
+      if (url.endsWith("/me")) return Response.json({ email: "a@b.cn", isAdmin: false, qwen: { linked: false, memberType: null, paid: false } });
+      if (!url.endsWith("/sync")) return new Response("no", { status: 404 });
+      if ((init?.method ?? "GET") === "PUT") {
+        const body = JSON.parse(String(init?.body)) as { items: Queued[] };
+        for (const item of body.items) {
+          const prev = items.get(item.key);
+          if (!prev || item.updatedAt >= prev.updatedAt) items.set(item.key, { ...item });
+        }
+        return Response.json({ ok: true });
+      }
+      return Response.json({ items: [...items.values()], serverTime: now });
+    };
+    const storage = memoryStorage({ fl_log: JSON.stringify({ "2026-12-16": [entry(1, "香蕉"), entry(2, "鸭腿饭"), entry(3, "馒头")] }) });
+    const engine = createSyncEngine({ storage, fetchImpl, now: () => now, online: () => true });
+    await engine.login("a@b.cn", "123456");
+    now += 5000;
+    storage.setItem("fl_log", JSON.stringify({ "2026-12-16": [entry(1, "香蕉"), entry(3, "馒头")] }));
+    await engine.sync();
+    const live = [...items.values()].filter((item) => item.key.startsWith(`fl_log${SEP}`) && !item.deleted);
+    expect(live.map((item) => item.key).sort()).toEqual([
+      `fl_log${SEP}2026-12-16${SEP}1`,
+      `fl_log${SEP}2026-12-16${SEP}2`,
+      `fl_log${SEP}2026-12-16${SEP}3`,
+    ]);
+    expect(readIds(storage).sort()).toEqual([1, 2, 3]);
+  });
+
+  it("still deletes a food log the user removed on purpose", async () => {
+    let now = 1_700_000_000_000;
+    const items = new Map<string, Queued>();
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/auth/verify")) return Response.json({ token: "b".repeat(64), refreshToken: "c".repeat(64), expiresAt: now + 3_600_000, email: "a@b.cn", isAdmin: false });
+      if (url.endsWith("/me")) return Response.json({ email: "a@b.cn", isAdmin: false, qwen: { linked: false, memberType: null, paid: false } });
+      if (!url.endsWith("/sync")) return new Response("no", { status: 404 });
+      if ((init?.method ?? "GET") === "PUT") {
+        const body = JSON.parse(String(init?.body)) as { items: Queued[] };
+        for (const item of body.items) {
+          const prev = items.get(item.key);
+          if (!prev || item.updatedAt >= prev.updatedAt) items.set(item.key, { ...item });
+        }
+        return Response.json({ ok: true });
+      }
+      return Response.json({ items: [...items.values()], serverTime: now });
+    };
+    const storage = memoryStorage({ fl_log: JSON.stringify({ "2026-12-16": [entry(1, "香蕉"), entry(2, "鸭腿饭"), entry(3, "馒头")] }) });
+    const engine = createSyncEngine({ storage, fetchImpl, now: () => now, online: () => true });
+    await engine.login("a@b.cn", "123456");
+    now += 5000;
+    noteLogEntriesDeleted("2026-12-16", [2], storage);
+    storage.setItem("fl_log", JSON.stringify({ "2026-12-16": [entry(1, "香蕉"), entry(3, "馒头")] }));
+    await engine.sync();
+    const duck = items.get(`fl_log${SEP}2026-12-16${SEP}2`);
+    expect(duck?.deleted).toBe(true);
+    expect(readIds(storage).sort()).toEqual([1, 3]);
+  });
+
+  it("writes the delete into storage before react saves, so an in-flight sync cannot forget it", () => {
+    const storage = memoryStorage({ fl_log: JSON.stringify({ "2026-12-16": [entry(1, "香蕉"), entry(2, "鸭腿饭")] }) });
+    noteLogEntriesDeleted("2026-12-16", [2], storage);
+    expect(readIds(storage)).toEqual([1]);
+    expect(JSON.parse(storage.getItem(EXPLICIT_DEL_KEY) || "[]")).toContain(`fl_log${SEP}2026-12-16${SEP}2`);
+  });
+
+  it("restores an emptied food log when the user did not delete it", async () => {
+    const { items, storage, engine, clock } = loggedFoods();
+    await engine.login();
+    clock.now += 5000;
+    storage.setItem("fl_log", "{}");
+    await engine.sync();
+    expect([...items.values()].filter((item) => item.key.startsWith(`fl_log${SEP}`) && item.deleted)).toEqual([]);
+    expect(readIds(storage).sort()).toEqual([1, 2, 3]);
+  });
+
+  it("still deletes the last food entries the user removed on purpose", async () => {
+    const { items, storage, engine, clock } = loggedFoods();
+    await engine.login();
+    clock.now += 5000;
+    noteLogEntriesDeleted("2026-12-16", [1, 2, 3], storage);
+    storage.setItem("fl_log", "{}");
+    await engine.sync();
+    for (const id of [1, 2, 3]) expect(items.get(`fl_log${SEP}2026-12-16${SEP}${id}`)?.deleted).toBe(true);
+    expect(readIds(storage)).toEqual([]);
+  });
+
+  it("still deletes the last lift the user removed on purpose", async () => {
+    let now = 1_700_000_000_000;
+    const items = new Map<string, Queued>();
+    const storage = memoryStorage({ fl_lifts: JSON.stringify({ "2026-12-16": [{ id: 7, name: "卧推" }] }) });
+    const engine = createSyncEngine({ storage, fetchImpl: cloudFetch(items, () => now), now: () => now, online: () => true });
+    await engine.login("a@b.cn", "123456");
+    now += 5000;
+    noteLiftEntriesDeleted("2026-12-16", [7], storage);
+    storage.setItem("fl_lifts", "{}");
+    await engine.sync();
+    expect(items.get(`fl_lifts${SEP}2026-12-16${SEP}7`)?.deleted).toBe(true);
+    expect(storage.getItem("fl_lifts")).toBe("{}");
+  });
+
+  it("does not resurrect an explicit delete that lands while the cloud read is in flight", async () => {
+    let now = 1_700_000_000_000;
+    const items = new Map<string, Queued>();
+    let getHits = 0;
+    let releaseGet: () => void = () => {};
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/auth/verify")) return Response.json({ token: "b".repeat(64), refreshToken: "c".repeat(64), expiresAt: now + 3_600_000, email: "a@b.cn", isAdmin: false });
+      if (url.endsWith("/me")) return Response.json({ email: "a@b.cn", isAdmin: false, qwen: { linked: false, memberType: null, paid: false } });
+      if (!url.endsWith("/sync")) return new Response("no", { status: 404 });
+      if ((init?.method ?? "GET") === "PUT") {
+        const body = JSON.parse(String(init?.body)) as { items: Queued[] };
+        for (const item of body.items) {
+          const prev = items.get(item.key);
+          if (!prev || item.updatedAt >= prev.updatedAt) items.set(item.key, { ...item });
+        }
+        return Response.json({ ok: true });
+      }
+      getHits += 1;
+      if (getHits > 1) await new Promise<void>((resolve) => { releaseGet = resolve; });
+      return Response.json({ items: [...items.values()], serverTime: now });
+    };
+    const storage = memoryStorage({ fl_log: JSON.stringify({ "2026-12-16": [entry(1, "香蕉"), entry(2, "鸭腿饭"), entry(3, "馒头")] }) });
+    const engine = createSyncEngine({ storage, fetchImpl, now: () => now, online: () => true });
+    await engine.login("a@b.cn", "123456");
+    now += 5000;
+    const pending = engine.sync();
+    for (let i = 0; i < 50 && getHits < 2; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(getHits).toBe(2);
+    noteLogEntriesDeleted("2026-12-16", [2], storage);
+    releaseGet();
+    await pending;
+    expect(items.get(`fl_log${SEP}2026-12-16${SEP}2`)?.deleted).toBe(true);
+    expect(readIds(storage).sort()).toEqual([1, 3]);
+  });
+
+  it("puts an undone delete back even if that sync already sent the tombstone", async () => {
+    let now = 1_700_000_000_000;
+    const items = new Map<string, Queued>();
+    let getHits = 0;
+    let releaseGet: () => void = () => {};
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/auth/verify")) return Response.json({ token: "b".repeat(64), refreshToken: "c".repeat(64), expiresAt: now + 3_600_000, email: "a@b.cn", isAdmin: false });
+      if (url.endsWith("/me")) return Response.json({ email: "a@b.cn", isAdmin: false, qwen: { linked: false, memberType: null, paid: false } });
+      if (!url.endsWith("/sync")) return new Response("no", { status: 404 });
+      if ((init?.method ?? "GET") === "PUT") {
+        const body = JSON.parse(String(init?.body)) as { items: Queued[] };
+        for (const item of body.items) {
+          const prev = items.get(item.key);
+          if (!prev || item.updatedAt >= prev.updatedAt) items.set(item.key, { ...item });
+        }
+        return Response.json({ ok: true });
+      }
+      getHits += 1;
+      if (getHits > 1) await new Promise<void>((resolve) => { releaseGet = resolve; });
+      return Response.json({ items: [...items.values()], serverTime: now });
+    };
+    const storage = memoryStorage({ fl_log: JSON.stringify({ "2026-12-16": [entry(1, "香蕉"), entry(2, "鸭腿饭")] }) });
+    const engine = createSyncEngine({ storage, fetchImpl, now: () => now, online: () => true });
+    await engine.login("a@b.cn", "123456");
+    now += 5000;
+    noteLogEntriesDeleted("2026-12-16", [2], storage);
+    const pending = engine.sync();
+    for (let i = 0; i < 50 && getHits < 2; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(getHits).toBe(2);
+    restoreLogEntries("2026-12-16", [entry(2, "鸭腿饭")], storage);
+    releaseGet();
+    await pending;
+    expect(items.get(`fl_log${SEP}2026-12-16${SEP}2`)?.deleted).toBe(false);
+    expect(readIds(storage).sort()).toEqual([1, 2]);
+  });
+
 });
+
+function cloudFetch(items: Map<string, Queued>, now: () => number): typeof fetch {
+  return async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/auth/verify")) return Response.json({ token: "b".repeat(64), refreshToken: "c".repeat(64), expiresAt: now() + 3_600_000, email: "a@b.cn", isAdmin: false });
+    if (url.endsWith("/me")) return Response.json({ email: "a@b.cn", isAdmin: false, qwen: { linked: false, memberType: null, paid: false } });
+    if (!url.endsWith("/sync")) return new Response("no", { status: 404 });
+    if ((init?.method ?? "GET") === "PUT") {
+      const body = JSON.parse(String(init?.body)) as { items: Queued[] };
+      for (const item of body.items) {
+        const prev = items.get(item.key);
+        if (!prev || item.updatedAt >= prev.updatedAt) items.set(item.key, { ...item });
+      }
+      return Response.json({ ok: true });
+    }
+    return Response.json({ items: [...items.values()], serverTime: now() });
+  };
+}
+
+function loggedFoods() {
+  const clock = { now: 1_700_000_000_000 };
+  const items = new Map<string, Queued>();
+  const storage = memoryStorage({ fl_log: JSON.stringify({ "2026-12-16": [entry(1, "香蕉"), entry(2, "鸭腿饭"), entry(3, "馒头")] }) });
+  const engine = createSyncEngine({ storage, fetchImpl: cloudFetch(items, () => clock.now), now: () => clock.now, online: () => true });
+  return { items, storage, engine: { login: () => engine.login("a@b.cn", "123456"), sync: () => engine.sync() }, clock };
+}

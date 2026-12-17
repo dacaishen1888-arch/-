@@ -258,7 +258,126 @@ function readRaw(storage: StorageLike): Record<string, string | null> {
   return raw;
 }
 
-function captureInto(state: Persisted, raw: Record<string, string | null>, now: number): void {
+export const EXPLICIT_DEL_KEY = "ct_explicit_del_v1";
+
+function readExplicit(storage: StorageLike): Set<string> {
+  const parsed = parseJson(storage.getItem(EXPLICIT_DEL_KEY));
+  const out = new Set<string>();
+  if (!Array.isArray(parsed)) return out;
+  for (const key of parsed) if (typeof key === "string" && validSyncKey(key)) out.add(key);
+  return out;
+}
+
+function writeExplicit(storage: StorageLike, keys: Set<string>): void {
+  if (!keys.size) storage.removeItem(EXPLICIT_DEL_KEY);
+  else storage.setItem(EXPLICIT_DEL_KEY, JSON.stringify([...keys]));
+}
+
+function entrySyncKey(root: "fl_log" | "fl_lifts", date: string, id: unknown): string | null {
+  const nid = entryId(id);
+  if (!nid || !DATE.test(date)) return null;
+  return `${root}${SEP}${date}${SEP}${nid}`;
+}
+
+function storageOf(storage?: StorageLike): StorageLike | null {
+  return storage ?? (typeof localStorage === "undefined" ? null : localStorage);
+}
+
+function noteEntries(root: "fl_log" | "fl_lifts", date: string, ids: readonly unknown[], deleted: boolean, storage?: StorageLike): void {
+  const store = storageOf(storage);
+  if (!store) return;
+  const keys = readExplicit(store);
+  for (const id of ids) {
+    const key = entrySyncKey(root, date, id);
+    if (!key) continue;
+    if (deleted) keys.add(key);
+    else keys.delete(key);
+  }
+  // 先记下亲手删除，再改饮食/训练包。这样同步若正好跑在 React 落盘之前，也不会把标记清掉。
+  writeExplicit(store, keys);
+  if (deleted) forgetStoredEntries(root, date, ids, store);
+}
+
+function forgetStoredEntries(root: "fl_log" | "fl_lifts", date: string, ids: readonly unknown[], storage: StorageLike): void {
+  if (!DATE.test(date)) return;
+  const parsed = parseJson(storage.getItem(root));
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+  const record = parsed as Record<string, unknown>;
+  const day = record[date];
+  if (!Array.isArray(day)) return;
+  const drop = new Set<string>();
+  for (const id of ids) {
+    const nid = entryId(id);
+    if (nid) drop.add(nid);
+  }
+  if (!drop.size) return;
+  const nextDay = day.filter((entry) => {
+    if (!entry || typeof entry !== "object") return true;
+    const nid = entryId((entry as { id?: unknown }).id);
+    return !nid || !drop.has(nid);
+  });
+  if (nextDay.length === day.length) return;
+  storage.setItem(root, JSON.stringify({ ...record, [date]: nextDay }));
+}
+
+function restoreStoredEntries(root: "fl_log" | "fl_lifts", date: string, entries: readonly { id?: unknown }[], storage: StorageLike): void {
+  if (!DATE.test(date)) return;
+  const parsed = parseJson(storage.getItem(root));
+  const record = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? { ...(parsed as Record<string, unknown>) } : {};
+  const day = Array.isArray(record[date]) ? [...(record[date] as unknown[])] : [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object") continue;
+    const nid = entryId(entry.id);
+    if (!nid) continue;
+    const idx = day.findIndex((item) => !!item && typeof item === "object" && entryId((item as { id?: unknown }).id) === nid);
+    if (idx >= 0) day[idx] = entry;
+    else day.push(entry);
+  }
+  record[date] = day;
+  storage.setItem(root, JSON.stringify(record));
+}
+
+function reviveClocks(root: "fl_log" | "fl_lifts", date: string, ids: readonly unknown[], storage: StorageLike): void {
+  const present = explode(readRaw(storage));
+  const state = loadState(storage);
+  const now = Date.now();
+  let changed = false;
+  for (const id of ids) {
+    const key = entrySyncKey(root, date, id);
+    if (!key) continue;
+    const value = present.get(key);
+    if (!value) continue;
+    const stamp = Math.max(state.clocks[key]?.t ?? 0, now);
+    state.queue = upsert(state.queue, { key, value, updatedAt: stamp, deleted: false });
+    state.clocks[key] = { t: stamp, d: 0, v: value };
+    changed = true;
+  }
+  if (changed) saveState(storage, state);
+}
+
+/** 用户亲手删掉的饮食记录。同步时只有这些缺失才会写成删除，避免部分丢失被当成删除。 */
+export function noteLogEntriesDeleted(date: string, ids: readonly unknown[], storage?: StorageLike): void {
+  noteEntries("fl_log", date, ids, true, storage);
+}
+
+export function noteLogEntriesRestored(date: string, ids: readonly unknown[], storage?: StorageLike): void {
+  noteEntries("fl_log", date, ids, false, storage);
+}
+
+/** 撤销删除：写回本地记录，并取消还没盖过云端的墓碑，避免这一轮同步把刚撤销的条目再抹掉。 */
+export function restoreLogEntries(date: string, entries: readonly { id?: unknown }[], storage?: StorageLike): void {
+  const store = storageOf(storage);
+  if (!store) return;
+  restoreStoredEntries("fl_log", date, entries, store);
+  noteLogEntriesRestored(date, entries.map((entry) => entry.id), store);
+  reviveClocks("fl_log", date, entries.map((entry) => entry.id), store);
+}
+
+export function noteLiftEntriesDeleted(date: string, ids: readonly unknown[], storage?: StorageLike): void {
+  noteEntries("fl_lifts", date, ids, true, storage);
+}
+
+function captureInto(state: Persisted, raw: Record<string, string | null>, now: number, storage: StorageLike): void {
   const present = explode(raw);
   const seen = new Set<string>();
   for (const [key, value] of present) {
@@ -277,13 +396,46 @@ function captureInto(state: Persisted, raw: Record<string, string | null>, now: 
     const livePresent = [...seen].filter((key) => key.startsWith(prefix)).length;
     if (liveClocks > 0 && (raw[root] == null || livePresent === 0)) protect.add(root);
   }
+  const explicit = readExplicit(storage);
+  let explicitChanged = false;
+  for (const key of [...explicit]) {
+    if (seen.has(key)) { explicit.delete(key); explicitChanged = true; }
+  }
   for (const [key, clock] of Object.entries(state.clocks)) {
     if (seen.has(key) || clock.d === 1) continue;
     const root = key.split(SEP)[0];
-    if (protect.has(root)) continue;
-    state.queue = upsert(state.queue, { key, value: null, updatedAt: now, deleted: true });
-    state.clocks[key] = { t: now, d: 1, v: null };
+    const entryRoot = root === "fl_log" || root === "fl_lifts";
+    // 整包为空时 protect 会挡住批量墓碑。用户亲手删掉的最后几条仍要放行，否则删不掉，还会被时钟写回。
+    if (protect.has(root) && !(entryRoot && explicit.has(key))) continue;
+    // 饮食和训练记录：本地少了不等于用户删除。没有亲手删除的标记时，保留时钟，随后从同步结果写回。
+    if (entryRoot && !explicit.has(key)) continue;
+    const stamp = Math.max(clock.t, now);
+    state.queue = upsert(state.queue, { key, value: null, updatedAt: stamp, deleted: true });
+    state.clocks[key] = { t: stamp, d: 1, v: null };
+    if (explicit.delete(key)) explicitChanged = true;
   }
+  if (explicitChanged) writeExplicit(storage, explicit);
+}
+
+function tombstoneExplicit(cells: readonly Queued[], storage: StorageLike, now: number): Queued[] {
+  const explicit = readExplicit(storage);
+  if (!explicit.size) return cells.map((item) => ({ ...item }));
+  const map = new Map(cells.map((item) => [item.key, { ...item }]));
+  let changed = false;
+  for (const key of explicit) {
+    const root = key.split(SEP)[0];
+    if (root !== "fl_log" && root !== "fl_lifts") continue;
+    const current = map.get(key);
+    if (!current) continue;
+    if (!current.deleted) {
+      const stamp = Math.max(current.updatedAt, now);
+      map.set(key, { key, value: null, updatedAt: stamp, deleted: true });
+    }
+    explicit.delete(key);
+    changed = true;
+  }
+  if (changed) writeExplicit(storage, explicit);
+  return [...map.values()];
 }
 
 function upsert(queue: Queued[], item: Queued): Queued[] {
@@ -494,7 +646,7 @@ export class SyncEngine {
   private async once(): Promise<void> {
     let state = loadState(this.storage());
     if (!this.signedIn(state) && !state.bootstrapped) return;
-    captureInto(state, readRaw(this.storage()), this.now());
+    captureInto(state, readRaw(this.storage()), this.now(), this.storage());
     saveState(this.storage(), state);
     if (!this.signedIn(state)) { this.emit(); return; }
     if (!this.online()) {
@@ -519,11 +671,12 @@ export class SyncEngine {
       state = loadState(this.storage());
       const sent = new Map(sending.map((item) => [item.key, item.updatedAt]));
       state.queue = state.queue.filter((item) => (sent.get(item.key) ?? -1) < item.updatedAt);
-      captureInto(state, readRaw(this.storage()), this.now());
+      captureInto(state, readRaw(this.storage()), this.now(), this.storage());
       saveState(this.storage(), state);
       const remote = await this.get(token);
       state = loadState(this.storage());
-      const merged = mergeCells(cellsFromClocks(state.clocks), remote);
+      // 删除若发生在这次抓取之后，时钟里还是活的。写回前按亲手删除补上墓碑，避免云端副本把刚删的条目盖回来。
+      const merged = mergeCells(tombstoneExplicit(cellsFromClocks(state.clocks), this.storage(), this.now()), remote);
       const patch = writeSnapshot(this.storage(), merged, readRaw(this.storage()));
       state.clocks = clocksFrom(merged);
       state.bootstrapped = true;

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { LineChart } from "grok/canvas";
 import { weekday, type Body, type TrainPart, type WeekPlan } from "./logic";
 import { EXERCISES, copySession, epleySeries, lastSession, type Lift } from "./train";
+import { noteLiftEntriesDeleted } from "./sync";
 
 const PARTS: { id: TrainPart; label: string }[] = [
   { id: "push", label: "推" },
@@ -50,7 +51,7 @@ export function TrainPanel({ date, plan, lifts, setLifts, body, onMeasure, flash
     setLifts((cur) => ({ ...cur, [date]: [...(cur[date] || []), ...next] }));
     flash(`已复制 ${previous.date} 的${PARTS.find((item) => item.id === part)?.label || ""}训练`);
   };
-  const remove = (id: number) => setLifts((cur) => ({ ...cur, [date]: (cur[date] || []).filter((lift) => lift.id !== id) }));
+  const remove = (id: number) => { noteLiftEntriesDeleted(date, [id]); setLifts((cur) => ({ ...cur, [date]: (cur[date] || []).filter((lift) => lift.id !== id) })); };
   const saveBody = () => {
     const num = (value: string) => { const n = parseFloat(value); return n > 0 ? n : undefined; };
     const row = { w: num(form.w), waist: num(form.waist), bf: num(form.bf), lbm: num(form.lbm), muscle: num(form.muscle), vf: num(form.vf) };
