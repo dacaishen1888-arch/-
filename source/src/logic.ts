@@ -1,6 +1,19 @@
 import { noteLocalDataChanged } from "./syncBus";
 export type Food = { n: string; k: number; p: number; c: number; f: number; g: number; u: string; t?: string; su?: string; mine?: boolean; py?: string; ini?: string };
-export type Entry = { id: number; meal: string; name: string; grams: number; k: number; p: number; c: number; f: number; qty?: number };
+export type Entry = { id: number; meal: string; name: string; grams: number; k: number; p: number; c: number; f: number; qty?: number; source?: "routine" };
+
+export function foodBaseName(name: string): string {
+  return name.replace(/\s*×[\d.]+$/, "").trim();
+}
+
+export function isRoutineFood(name: string, routineNames: Set<string>): boolean {
+  const base = foodBaseName(name);
+  if (!base) return false;
+  for (const item of routineNames) {
+    if (isSameFoodName(base, item) || isSameFoodName(name, item)) return true;
+  }
+  return false;
+}
 export type Profile = {
   h: string; w: string; age: string; bf: string; act: string; def: string; wt?: string;
   nick?: string;

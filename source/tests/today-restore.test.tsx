@@ -64,15 +64,50 @@ describe("today ring and log", () => {
     expect(meal?.textContent).toContain("120g");
   });
 
-  it("shows week average rings with guides and keeps the day sheet", () => {
+  it("keeps the seven day rings and drops the weekly average ring", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "数据分析" }));
     const card = screen.getByTestId("week-rings");
-    expect(card.querySelectorAll("[data-guide]").length).toBe(4);
-    expect(card.querySelector('[aria-label*="近7天每日热量"]')).toBeNull();
+    expect(card.querySelector("[data-guide]")).toBeNull();
+    expect(card.textContent).not.toContain("还可以吃");
+    expect(screen.getByTestId("protein-reach")).toBeTruthy();
     expect(card.querySelectorAll(".ct-miniring-row button").length).toBe(7);
+    expect(card.textContent).toContain("232");
+    expect(card.textContent).toContain("蛋5");
+    expect(card.querySelector("[data-tone=short]")).toBeTruthy();
+    const cell = screen.getByTestId("day-2026-12-16");
+    expect(cell.textContent).toContain("232");
+    expect(cell.textContent).toContain("蛋5");
+    expect(cell.getAttribute("data-tone")).toBe("short");
     fireEvent.click(screen.getByRole("button", { name: "月历" }));
     fireEvent.click(screen.getByTestId("day-2026-12-16"));
     expect(screen.getByRole("dialog").textContent).toContain("蛋白");
+  });
+
+  it("leaves routine foods out of frequent and recent lists", () => {
+    localStorage.setItem("fl_tpl", JSON.stringify({
+      每天: [{ id: 1, meal: "加餐", name: "乳清蛋白", grams: 30, k: 120, p: 24, c: 2, f: 1 }],
+    }));
+    localStorage.setItem("fl_log", JSON.stringify({
+      "2026-12-15": [
+        { id: 1, meal: "加餐", name: "乳清蛋白", grams: 30, k: 120, p: 24, c: 2, f: 1 },
+        { id: 2, meal: "午餐", name: "米饭(熟)", grams: 200, k: 232, p: 5, c: 52, f: 1 },
+      ],
+      "2026-12-16": [
+        { id: 3, meal: "加餐", name: "乳清蛋白 ×2", grams: 60, k: 240, p: 48, c: 4, f: 2, source: "routine" },
+        { id: 4, meal: "午餐", name: "米饭(熟)", grams: 180, k: 209, p: 4.5, c: 47, f: 0.5 },
+      ],
+    }));
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "添加食物" }));
+    const frequent = screen.getByTestId("frequent-list");
+    expect(frequent.textContent).toContain("米饭");
+    expect(frequent.textContent).not.toContain("乳清");
+    const recent = screen.getByTestId("recent-list");
+    expect(recent.textContent).toContain("米饭");
+    expect(recent.textContent).not.toContain("乳清");
+    fireEvent.change(screen.getByLabelText("日期"), { target: { value: "2026-12-16" } });
+    fireEvent.click(screen.getByRole("button", { name: "今日" }));
+    expect(document.body.textContent).toContain("乳清");
   });
 });
