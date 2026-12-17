@@ -85,6 +85,40 @@ async function postForm(fetchImpl: FetchImpl, url: string, fields: Record<string
   return { status: res.status, body: await readBody(res) };
 }
 
+/**
+ * 千问设备码接口返回的 verification_uri 是 https://chat.qwen.ai/device?user_code=…，
+ * 但 chat.qwen.ai 前端没有 /device 路由，打开只会落到首页，看不到授权页。
+ * 官方 qwen-code 的订阅登录用的是 https://chat.qwen.ai/authorize?user_code=…&client=cli，这里统一改过去。
+ * /authorize 页面从链接里读 user_code，用户不用输入验证码，只需点确认。
+ */
+export const QWEN_AUTHORIZE_PAGE = "https://chat.qwen.ai/authorize";
+export function authorizePage(raw: unknown, userCode: string): string {
+  const fallback = QWEN_AUTHORIZE_PAGE + "?user_code=" + encodeURIComponent(userCode) + "&client=cli";
+  if (typeof raw !== "string" || !raw) return fallback;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.hostname !== "chat.qwen.ai") return fallback;
+    if (url.pathname === "/device" || url.pathname === "/device/") url.pathname = "/authorize";
+    if (url.pathname !== "/authorize" && url.pathname !== "/authorize/") return fallback;
+    if (!url.searchParams.get("user_code")) url.searchParams.set("user_code", userCode);
+    // /authorize 页面要求同时带 client 参数，否则会跳回首页。官方订阅登录带的是 client=cli。
+    if (!url.searchParams.get("client")) url.searchParams.set("client", "cli");
+    return url.toString();
+  } catch {
+    return fallback;
+  }
+}
+
+function startFailure(status: number, body: unknown): string {
+  if (asRecord(body).unparsed === true && (status === 405 || status === 403)) {
+    return "千问授权服务拒绝了服务器的请求（HTTP " + status + "），请稍后再试";
+  }
+  const detail = oauthError(body);
+  return detail
+    ? "千问授权服务暂时不可用（HTTP " + status + "：" + detail.slice(0, 80) + "），请稍后再试"
+    : "千问授权服务暂时不可用（HTTP " + status + "），请稍后再试";
+}
+
 async function hit(db: D1Database, userId: string, kind: string, now: number, windowMs: number, max: number, message: string): Promise<void> {
   const since = now - windowMs;
   const row = await db.prepare("SELECT COUNT(*) AS n FROM qwen_hits WHERE user_id = ? AND kind = ? AND at > ?")
@@ -129,7 +163,7 @@ export async function qwenStart(env: QwenEnv, fetchImpl: FetchImpl, userId: stri
   const deviceCode = typeof rec.device_code === "string" ? rec.device_code : "";
   const userCode = typeof rec.user_code === "string" ? rec.user_code : "";
   if (status >= 400 || !deviceCode || !userCode || asRecord(body).unparsed === true) {
-    throw new HttpError(502, "千问授权服务暂时不可用，请稍后再试");
+    throw new HttpError(502, startFailure(status, body));
   }
   const interval = Math.max(5, Number(rec.interval) || 5);
   const expiresIn = Math.max(30, Number(rec.expires_in) || 600);
@@ -141,8 +175,8 @@ export async function qwenStart(env: QwenEnv, fetchImpl: FetchImpl, userId: stri
     .run();
   return {
     userCode,
-    verificationUri: typeof rec.verification_uri === "string" ? rec.verification_uri : "https://chat.qwen.ai/device",
-    verificationUriComplete: typeof rec.verification_uri_complete === "string" ? rec.verification_uri_complete : "https://chat.qwen.ai/device",
+    verificationUri: authorizePage(rec.verification_uri, userCode),
+    verificationUriComplete: authorizePage(rec.verification_uri_complete, userCode),
     expiresIn,
     interval,
   };
@@ -312,7 +346,8 @@ export async function qwenChat(env: QwenEnv, fetchImpl: FetchImpl, userId: strin
     if (/upgrade|subscription|订阅|请升级|plus\/pro/i.test(detail)) throw new HttpError(402, subscriptionMessage(memberType));
     throw new HttpError(502, detail ? `千问没有完成这次识别：${detail.slice(0, 180)}` : "千问没有完成这次识别，请稍后再试");
   }
-  const choice = Array.isArray(asRecord(parsed).choices) ? asRecord(asRecord(parsed).choices[0]) : {};
+  const choices = asRecord(parsed).choices;
+  const choice = Array.isArray(choices) ? asRecord(choices[0]) : {};
   const message = asRecord(choice.message);
   const content = contentText(message.content) || contentText(message.reasoning_content);
   if (!content.trim()) throw new HttpError(502, "千问返回了空内容，请再试一次");

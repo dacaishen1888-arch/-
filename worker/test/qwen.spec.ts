@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-import { qwenPaid } from "../src/qwen";
+import { authorizePage, qwenPaid } from "../src/qwen";
 import { api, codeIn, recordingMailer, resetDb } from "./helpers";
 import type { OutboundMail } from "../src/channel";
 
@@ -181,5 +181,27 @@ describe("qwen proxy", () => {
     const blocked = await api("/qwen/chat", { method: "POST", token, body: { messages: [{ role: "user", content: "米饭" }] }, deps: mailDeps(fetchImpl) });
     expect(blocked.status).toBe(429);
     expect((await blocked.json()).error).toContain("频繁");
+  });
+  it("points the authorization link at chat.qwen.ai/authorize instead of /device", async () => {
+    expect(authorizePage("https://chat.qwen.ai/device?user_code=ABCD-1234", "ABCD-1234")).toBe("https://chat.qwen.ai/authorize?user_code=ABCD-1234&client=cli");
+    expect(authorizePage("https://chat.qwen.ai/device", "ABCD-1234")).toBe("https://chat.qwen.ai/authorize?user_code=ABCD-1234&client=cli");
+    expect(authorizePage(undefined, "ABCD-1234")).toBe("https://chat.qwen.ai/authorize?user_code=ABCD-1234&client=cli");
+    expect(authorizePage("https://evil.example/device", "ABCD-1234")).toBe("https://chat.qwen.ai/authorize?user_code=ABCD-1234&client=cli");
+    const token = await login();
+    const res = await api("/qwen/start", { method: "POST", token, body: {}, deps: mailDeps(qwenFetch({})) });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      userCode: "ABCD-1234",
+      verificationUri: "https://chat.qwen.ai/authorize?user_code=ABCD-1234&client=cli",
+      verificationUriComplete: "https://chat.qwen.ai/authorize?user_code=ABCD-1234&client=cli",
+    });
+  });
+
+  it("explains an upstream block in Chinese", async () => {
+    const token = await login();
+    const blocked: typeof fetch = async () => new Response("<html>405</html>", { status: 405, headers: { "content-type": "text/html" } });
+    const res = await api("/qwen/start", { method: "POST", token, body: {}, deps: mailDeps(blocked) });
+    expect(res.status).toBe(502);
+    expect((await res.json() as { error: string }).error).toContain("HTTP 405");
   });
 });
