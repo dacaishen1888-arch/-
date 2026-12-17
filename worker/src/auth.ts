@@ -5,6 +5,9 @@ import { HttpError } from "./http";
 export const EMAIL_COOLDOWN_MS = 60_000;
 export const EMAIL_HOURLY_MAX = 5;
 export const IP_HOURLY_MAX = 20;
+/** Resend 免费版：每个 UTC 日 100 封，默认每秒 10 次请求。 */
+export const RESEND_DAILY_MAX = 100;
+export const RESEND_PER_SECOND = 10;
 export const CODE_TTL_MS = 10 * 60_000;
 export const MAX_ATTEMPTS = 5;
 export const SESSION_MS = 180 * 24 * 60 * 60 * 1000;
@@ -84,12 +87,18 @@ export async function sendEmailCode(db: D1Database, channel: OtpChannel, pepper:
   if (emailCount >= EMAIL_HOURLY_MAX) throw new HttpError(429, "这个邮箱发送次数过多，请一小时后再试");
   const ipCount = await countOf(db, "SELECT COUNT(*) AS n FROM auth_codes WHERE ip = ? AND created_at > ?", [ip, hourAgo]);
   if (ipCount >= IP_HOURLY_MAX) throw new HttpError(429, "发送次数过多，请稍后再试");
+  const dayStart = utcDayStart(now);
+  const dayCount = await countOf(db, "SELECT COUNT(*) AS n FROM auth_codes WHERE channel = 'email' AND created_at >= ?", [dayStart]);
+  if (dayCount >= RESEND_DAILY_MAX) throw new HttpError(429, "今天的验证码邮件已发完，请明天再试");
+  const burst = await countOf(db, "SELECT COUNT(*) AS n FROM auth_codes WHERE channel = 'email' AND created_at > ?", [now - 1000]);
+  if (burst >= RESEND_PER_SECOND) throw new HttpError(429, "发送太频繁，请稍后再试");
   const code = randomCode();
   const salt = randomSalt();
   const codeHash = await hashCode(pepper, salt, code);
   try {
     await channel.sendCode(email, code);
   } catch (error) {
+    if (error instanceof HttpError) throw error;
     console.error(JSON.stringify({ message: "otp send failed", channel: "email", error: error instanceof Error ? error.message : String(error) }));
     throw new HttpError(502, "验证码邮件发送失败，请稍后再试");
   }
@@ -99,6 +108,11 @@ export async function sendEmailCode(db: D1Database, channel: OtpChannel, pepper:
       .bind(crypto.randomUUID(), email, codeHash, salt, ip, now + CODE_TTL_MS, now),
   ]);
   console.log(JSON.stringify({ message: "otp sent", channel: "email" }));
+}
+
+function utcDayStart(now: number): number {
+  const date = new Date(now);
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
 }
 
 async function openSession(db: D1Database, userId: string, now: number): Promise<string> {

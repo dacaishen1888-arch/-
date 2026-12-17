@@ -18,13 +18,11 @@ migrations_dir = "migrations"
 pattern = "kcal-api.9527.pro"
 custom_domain = true
 
-# 发给任意外部邮箱（需要 Workers Paid）。不要设置 destination_address，否则只能发给固定地址。
-[[send_email]]
-name = "EMAIL"
-allowed_sender_addresses = ["noreply@9527.pro"]
+# 验证码默认走 Resend HTTP API，不绑定 send_email。
+# 密钥：AUTH_PEPPER、RESEND_API_KEY。
 
 [secrets]
-required = ["AUTH_PEPPER"]
+required = ["AUTH_PEPPER", "RESEND_API_KEY"]
 
 [observability]
 enabled = true

@@ -61,7 +61,11 @@ describe("email login", () => {
   });
 
   it("rate limits an IP across mailboxes", async () => {
-    for (let i = 0; i < 20; i++) expect((await send(`u${i}@b.cn`, "198.51.100.8")).status).toBe(200);
+    for (let i = 0; i < 20; i++) {
+      if (i) now += 1100;
+      expect((await send(`u${i}@b.cn`, "198.51.100.8")).status).toBe(200);
+    }
+    now += 1100;
     const blocked = await send("overflow@b.cn", "198.51.100.8");
     expect(blocked.status).toBe(429);
     expect((await send("overflow@b.cn", "198.51.100.9")).status).toBe(200);

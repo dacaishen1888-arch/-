@@ -1,9 +1,9 @@
 import { deleteAccount, emailOf, requireUser, revokeSession, sendEmailCode, verifyEmailCode } from "./auth";
-import { cloudflareMailer, emailChannel, type Mailer } from "./channel";
+import { emailChannel, resendMailer, type Mailer } from "./channel";
 import { allowedOrigin, bearer, clientIp, HttpError, json, log, preflight, readJson } from "./http";
 import { getSync, parseSyncItem, putSync } from "./syncapi";
 
-export type HandleDeps = { mailer?: Mailer; now?: () => number };
+export type HandleDeps = { mailer?: Mailer; now?: () => number; fetch?: typeof fetch };
 
 export async function handle(request: Request, env: Env, deps: HandleDeps = {}): Promise<Response> {
   const originHeader = request.headers.get("origin");
@@ -29,7 +29,7 @@ export async function handle(request: Request, env: Env, deps: HandleDeps = {}):
 async function route(request: Request, env: Env, deps: HandleDeps, path: string, now: number, origin: string | null): Promise<Response> {
   if (request.method === "POST" && path === "/auth/send") {
     const body = await readJson(request) as { email?: unknown };
-    const mailer = deps.mailer ?? cloudflareMailer(env.EMAIL);
+    const mailer = deps.mailer ?? resendMailer(env.RESEND_API_KEY, deps.fetch);
     await sendEmailCode(env.DB, emailChannel(mailer), env.AUTH_PEPPER, String(body.email ?? ""), clientIp(request), now);
     return json({ ok: true }, 200, origin);
   }
