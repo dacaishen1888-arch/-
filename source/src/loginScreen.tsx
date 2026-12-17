@@ -1,17 +1,32 @@
 import { useEffect, useState } from "react";
-import { syncLogin, syncSendCode } from "./sync";
+import { API_BASE, syncLogin, syncSendCode } from "./sync";
+
+function apiDown(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : "";
+  return /网络|不可用|超时|服务器|fetch|Failed/i.test(msg);
+}
 
 const input = { minHeight: 44, width: "100%", boxSizing: "border-box" as const, padding: "10px 12px", borderRadius: 10, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 };
 const btn = (primary: boolean): Record<string, string | number> => ({ minHeight: 44, padding: "0 14px", borderRadius: 10, border: primary ? "none" : "1px solid #5c3c48", background: primary ? "#c42a62" : "#24161c", color: "#fff", fontSize: 16, fontWeight: 700 });
 
 /** 强制登录打开后的首屏。注册和登录是同一个邮箱验证码流程。 */
-export function LoginScreen() {
+export function LoginScreen({ onLocal }: { onLocal: () => void }) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [info, setInfo] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
   const [cool, setCool] = useState(0);
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    let stop = false;
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 4000);
+    fetch(`${API_BASE}/me`, { signal: ctrl.signal }).then((res) => {
+      if (!stop && res.status >= 500) setOffline(true);
+    }).catch(() => { if (!stop) setOffline(true); }).finally(() => window.clearTimeout(timer));
+    return () => { stop = true; ctrl.abort(); };
+  }, []);
   useEffect(() => {
     if (!cool) return;
     const timer = window.setInterval(() => setCool((left) => Math.max(0, left - 1)), 1000);
@@ -26,6 +41,7 @@ export function LoginScreen() {
       setInfo("验证码已发送，请查收邮件。10 分钟内有效。");
       setCool(60);
     } catch (error) {
+      if (apiDown(error)) setOffline(true);
       setErr(error instanceof Error ? error.message : "发送失败");
     } finally { setBusy(""); }
   };
@@ -34,7 +50,7 @@ export function LoginScreen() {
     if (!/^\d{6}$/.test(code.trim())) { setErr("请填写 6 位验证码"); return; }
     setBusy("login"); setErr("");
     try { await syncLogin(email.trim(), code.trim()); }
-    catch (error) { setErr(error instanceof Error ? error.message : "登录失败"); }
+    catch (error) { if (apiDown(error)) setOffline(true); setErr(error instanceof Error ? error.message : "登录失败"); }
     finally { setBusy(""); }
   };
   return (
@@ -53,6 +69,7 @@ export function LoginScreen() {
         <button type="button" disabled={!!busy} onClick={() => void login()} style={btn(true)}>{busy === "login" ? "登录中…" : "登录"}</button>
         {info ? <p role="status" style={{ margin: 0, lineHeight: 1.45 }}>{info}</p> : null}
         {err ? <p data-testid="login-error" role="alert" style={{ margin: 0, color: "#ff8f9a", lineHeight: 1.45 }}>{err}</p> : null}
+        {offline ? <button type="button" data-testid="login-skip" onClick={onLocal} style={{ marginTop: 18, alignSelf: "center", minHeight: 36, padding: 0, border: "none", background: "none", color: "#8e8e93", fontSize: 13, textDecoration: "underline" }}>暂不登录，本机使用</button> : null}
       </div>
     </div>
   );

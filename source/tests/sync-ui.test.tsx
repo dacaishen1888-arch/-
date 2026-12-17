@@ -16,7 +16,7 @@ describe("account settings", () => {
   it("offers optional email login without a status dot", () => {
     render(<App />);
     expect(screen.queryByTestId("sync-dot")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "我的" }));
     expect(screen.getByRole("heading", { name: "账号与同步" })).toBeTruthy();
     expect(screen.getByLabelText("邮箱")).toBeTruthy();
     expect(screen.getByLabelText("验证码")).toBeTruthy();
@@ -38,7 +38,7 @@ describe("account settings", () => {
     localStorage.setItem("fl_ai", JSON.stringify({ key: "secret-key", base: "https://example.test/v4", tm: "glm-4.7-flash", vm: "glm-4.6v-flash" }));
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "我的" }));
     expect(screen.queryByTestId("zhipu-key")).toBeNull();
     expect(screen.getByTestId("qwen-connect")).toBeTruthy();
     expect(screen.getByText(/智谱 Key 只对管理员显示/)).toBeTruthy();

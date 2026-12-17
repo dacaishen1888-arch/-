@@ -31,7 +31,7 @@ describe("required login", () => {
     expect(screen.getByTestId("login-screen")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "我的卡路里" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "发送验证码" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "设置" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "我的" })).toBeNull();
     first.unmount();
     localStorage.setItem(SYNC_STATE_KEY, JSON.stringify({
       token: "a".repeat(64), refreshToken: "b".repeat(64), accessExpiresAt: Date.now() + 3_600_000,
@@ -40,7 +40,15 @@ describe("required login", () => {
     }));
     render(<App />);
     expect(screen.queryByTestId("login-screen")).toBeNull();
-    expect(screen.getByRole("button", { name: "设置" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "我的" })).toBeTruthy();
+  });
+
+  it("offers a quiet local escape when the login service is down", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("network down"); }));
+    render(<App />);
+    fireEvent.click(await screen.findByTestId("login-skip"));
+    expect(screen.getByRole("button", { name: "我的" })).toBeTruthy();
+    expect(screen.queryByTestId("login-screen")).toBeNull();
   });
 
   it("keeps local food parsing and asks a normal account to connect qwen", async () => {
