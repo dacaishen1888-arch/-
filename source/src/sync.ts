@@ -95,7 +95,10 @@ function isDate(value: string): boolean {
   return DATE.test(value);
 }
 function entryId(id: unknown): string | null {
-  if (typeof id === "number" && Number.isInteger(id) && id >= 0 && id < 1e16) return String(id);
+  if (typeof id === "number" && Number.isFinite(id) && id >= 0 && id < 1e16) {
+    const n = Math.trunc(id);
+    if (n >= 0) return String(n);
+  }
   if (typeof id === "string" && /^\d{1,20}$/.test(id)) return id;
   return null;
 }
@@ -120,7 +123,10 @@ export function explode(raw: Record<string, string | null | undefined>): Map<str
       for (const entry of entries) {
         if (!entry || typeof entry !== "object") continue;
         const id = entryId((entry as { id?: unknown }).id);
-        if (id) out.set(`${root}${SEP}${date}${SEP}${id}`, stableStringify(entry));
+        if (!id) continue;
+        // 统一成整数 id，避免小数 id 同步时丢条，或 key/value 不一致。
+        const normalized = { ...(entry as Record<string, unknown>), id: Number(id) };
+        out.set(`${root}${SEP}${date}${SEP}${id}`, stableStringify(normalized));
       }
     }
   }
@@ -262,8 +268,19 @@ function captureInto(state: Persisted, raw: Record<string, string | null>, now: 
     state.queue = upsert(state.queue, { key, value, updatedAt: now, deleted: false });
     state.clocks[key] = { t: now, d: 0, v: value };
   }
+  // 本地整包丢失（null）或拆不出任何条目，但时钟里还有活着的分片时，禁止批量写墓碑。
+  // 否则一次空 localStorage / 损坏的 fl_log 会把云端历史全删掉。
+  const protect = new Set<string>();
+  for (const root of SPLIT_KEYS) {
+    const prefix = `${root}${SEP}`;
+    const liveClocks = Object.entries(state.clocks).filter(([key, clock]) => key.startsWith(prefix) && clock.d === 0).length;
+    const livePresent = [...seen].filter((key) => key.startsWith(prefix)).length;
+    if (liveClocks > 0 && (raw[root] == null || livePresent === 0)) protect.add(root);
+  }
   for (const [key, clock] of Object.entries(state.clocks)) {
     if (seen.has(key) || clock.d === 1) continue;
+    const root = key.split(SEP)[0];
+    if (protect.has(root)) continue;
     state.queue = upsert(state.queue, { key, value: null, updatedAt: now, deleted: true });
     state.clocks[key] = { t: now, d: 1, v: null };
   }
