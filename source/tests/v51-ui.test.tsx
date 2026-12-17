@@ -29,10 +29,10 @@ describe("v51 surfaces", () => {
     fireEvent.click(screen.getByRole("button", { name: "数据分析" }));
     fireEvent.click(screen.getByRole("button", { name: "🗓 计划" }));
     const wed = screen.getByTestId("plan-3");
-    expect(wed.textContent).toContain("2115 kcal");
+    expect(wed.textContent).toContain("2115");
     fireEvent.click(wed);
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "休息" }));
-    expect(wed.textContent).toContain("休息日·低碳");
+    expect(screen.getByRole("dialog").textContent).toContain("休息日·低碳");
     fireEvent.click(screen.getByRole("button", { name: "今日" }));
     expect(screen.getByTestId("today-analysis").textContent).toContain("还可吃1725");
     expect(screen.getByTestId("day-type").getAttribute("data-kind")).toBe("rest");

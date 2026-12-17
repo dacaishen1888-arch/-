@@ -72,9 +72,9 @@ export function TrainPanel({ date, plan, lifts, setLifts, body, onMeasure, flash
         <label className="ct-pf"><span>次数</span><input aria-label="次数" inputMode="decimal" value={reps} onChange={(ev) => setReps(ev.target.value)} /></label>
         <label className="ct-pf"><span>组数</span><input aria-label="组数" inputMode="decimal" value={sets} onChange={(ev) => setSets(ev.target.value)} /></label>
       </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <button type="button" className="ct-act" onClick={add}>记下这组</button>
-        <button type="button" data-testid="copy-session" onClick={copy}>{previous ? `复制 ${previous.date.slice(5)} 的训练` : "复制上次同部位"}</button>
+      <div className="ct-train-actions">
+        <button type="button" className="ct-wide" onClick={add}>记下这组</button>
+        <button type="button" className="ct-wide quiet" data-testid="copy-session" onClick={copy}>{previous ? `复制 ${previous.date.slice(5)} 的训练` : "复制上次同部位"}</button>
       </div>
       {today.map((lift) => <div key={lift.id} className="ct-day" data-testid={`lift-${lift.id}`}>
         <div className="ct-day-top"><b>{lift.name}</b><button type="button" aria-label={`删除 ${lift.name}`} onClick={() => remove(lift.id)}>删除</button></div>
@@ -98,7 +98,7 @@ export function TrainPanel({ date, plan, lifts, setLifts, body, onMeasure, flash
         {field("vf", "内脏脂肪", "可选")}
         {field("waist", "腰围 cm", "可选")}
       </div>
-      <button type="button" onClick={saveBody}>{`记到 ${date}`}</button>
+      <button type="button" className="ct-wide" onClick={saveBody}>{`记到 ${date}`}</button>
       {body.filter((row) => row.w > 0).length > 1 && <LineChart points={body.filter((row) => row.w > 0).slice(-30).map((row) => ({ label: row.date.slice(5), value: row.w }))} floor={Math.floor(Math.min(...body.filter((row) => row.w > 0).map((row) => row.w)) - 1)} ceiling={Math.ceil(Math.max(...body.filter((row) => row.w > 0).map((row) => row.w)) + 1)} unit="kg" labels={["体重"]} />}
     </section>
   </div>;

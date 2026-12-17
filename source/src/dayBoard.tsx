@@ -26,12 +26,35 @@ export function leadingBlanks(iso: string): number {
   return w === 0 ? 6 : w - 1;
 }
 
+export type RingArc = { frac: number; color: string; over: boolean };
+
+export function ActivityRings({ size, arcs, label }: { size: number; arcs: RingArc[]; label?: string }) {
+  const cx = size / 2;
+  const stroke = size >= 80 ? 9 : 2.4;
+  const gap = size >= 80 ? 3 : 1;
+  const outer = size / 2 - stroke / 2 - 1;
+  return <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden={label ? undefined : true} role={label ? "img" : undefined} aria-label={label}>
+    {arcs.map((arc, index) => {
+      const radius = outer - index * (stroke + gap);
+      if (radius < stroke) return null;
+      const length = 2 * Math.PI * radius;
+      const frac = Math.max(0, Math.min(1, arc.frac));
+      const color = arc.over ? "#ff5c6a" : arc.color;
+      return <g key={index} transform={`rotate(-90 ${cx} ${cx})`}>
+        <circle cx={cx} cy={cx} r={radius} fill="none" stroke={color} strokeOpacity={0.22} strokeWidth={stroke} />
+        {frac > 0.01 && <circle cx={cx} cy={cx} r={radius} fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round" strokeDasharray={`${length * frac} ${length}`} />}
+      </g>;
+    })}
+  </svg>;
+}
+
 export type CalCell = {
   date: string;
   status: string;
   kind: "train" | "cardio" | "rest" | string;
   mark: string;
   part: string;
+  rings?: RingArc[];
 };
 
 const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
@@ -64,9 +87,9 @@ export function DayBoard({ title, mode, days, blanks, selected, onMode, onPrev, 
         const cls = day.status === "超出" ? "over" : day.status === "未超标" ? "ok" : "none";
         const num = Number(day.date.slice(8));
         return <button type="button" key={day.date} className={`ct-cell ${cls}${day.date === selected ? " on" : ""}`} data-testid={`day-${day.date}`} data-status={day.status} onClick={() => onOpen(day.date)}>
+          {day.rings ? <ActivityRings size={30} arcs={day.rings} /> : <i />}
           <b>{num}</b>
           <small>{day.mark}{day.part ? ` ${day.part}` : ""}</small>
-          <i />
         </button>;
       })}
     </div>
