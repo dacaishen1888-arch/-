@@ -8,9 +8,9 @@ export const SEP = "\u001f";
 export const DOC_KEYS = [
   "fl_profile_v2", "fl_myfoods", "fl_tpl", "fl_tpl_def", "fl_supp_list", "fl_water_btns", "fl_week_plan",
   "fl_remind", "fl_remind_seen", "fl_day_targets", "fl_profile_v29", "fl_profile_v35", "fl_supp_whey_v46", "ct_barcodes_v47",
-  "fl_goal_pace", "fl_adapt_undo",
+  "fl_goal_pace", "fl_adapt_undo", "fl_carb_rules",
 ] as const;
-export const SPLIT_KEYS = ["fl_log", "fl_body", "fl_water", "fl_supp", "fl_day_kind"] as const;
+export const SPLIT_KEYS = ["fl_log", "fl_body", "fl_water", "fl_supp", "fl_day_kind", "fl_lifts"] as const;
 export const TOP_KEYS = [...DOC_KEYS, ...SPLIT_KEYS];
 const FLAGS = new Set(["fl_remind", "fl_profile_v29", "fl_profile_v35", "fl_supp_whey_v46"]);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -56,7 +56,7 @@ export function validSyncKey(key: string): boolean {
   const parts = key.split(SEP);
   const date = parts[1];
   if (!date || !DATE.test(date)) return false;
-  if (parts[0] === "fl_log") return parts.length === 3 && /^\d{1,20}$/.test(parts[2] || "");
+  if (parts[0] === "fl_log" || parts[0] === "fl_lifts") return parts.length === 3 && /^\d{1,20}$/.test(parts[2] || "");
   if (parts[0] === "fl_body" || parts[0] === "fl_water" || parts[0] === "fl_supp" || parts[0] === "fl_day_kind") return parts.length === 2;
   return false;
 }
@@ -102,12 +102,14 @@ export function explode(raw: Record<string, string | null | undefined>): Map<str
     const parsed = parseJson(value);
     if (parsed !== undefined) out.set(key, stableStringify(parsed));
   }
-  for (const [date, entries] of Object.entries(asRecord(parseJson(raw.fl_log)))) {
-    if (!isDate(date) || !Array.isArray(entries)) continue;
-    for (const entry of entries) {
-      if (!entry || typeof entry !== "object") continue;
-      const id = entryId((entry as { id?: unknown }).id);
-      if (id) out.set(`fl_log${SEP}${date}${SEP}${id}`, stableStringify(entry));
+  for (const root of ["fl_log", "fl_lifts"] as const) {
+    for (const [date, entries] of Object.entries(asRecord(parseJson(raw[root])))) {
+      if (!isDate(date) || !Array.isArray(entries)) continue;
+      for (const entry of entries) {
+        if (!entry || typeof entry !== "object") continue;
+        const id = entryId((entry as { id?: unknown }).id);
+        if (id) out.set(`${root}${SEP}${date}${SEP}${id}`, stableStringify(entry));
+      }
     }
   }
   for (const row of asArray(parseJson(raw.fl_body))) {
@@ -128,10 +130,10 @@ export function explode(raw: Record<string, string | null | undefined>): Map<str
 }
 
 export function topFromCells(key: string, cells: readonly Queued[]): string {
-  if (key === "fl_log") {
+  if (key === "fl_log" || key === "fl_lifts") {
     const log: Record<string, unknown[]> = {};
     for (const cell of cells) {
-      if (cell.deleted || cell.value == null || !cell.key.startsWith(`fl_log${SEP}`)) continue;
+      if (cell.deleted || cell.value == null || !cell.key.startsWith(`${key}${SEP}`)) continue;
       const date = cell.key.split(SEP)[1];
       const entry = parseJson(cell.value);
       if (!date || entry === undefined) continue;

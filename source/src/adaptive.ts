@@ -1,4 +1,4 @@
-import { KCAL_PER_KG, addDays, dayDiff, mondayOf, parseWeekPlan, r0, targetsFor, type DayKind, type Profile, type WeekPlan, type WeekSlot } from "./logic";
+import { KCAL_PER_KG, addDays, dayDiff, mondayOf, parseWeekPlan, r0, targetsFor, type CarbRules, type DayKind, type Profile, type WeekPlan, type WeekSlot } from "./logic";
 
 export type GoalMode = "cut" | "bulk" | "hold";
 export type GoalPace = { mode: GoalMode; pct: number };
@@ -93,6 +93,7 @@ export function inferTdee(
   profile: Profile,
   kinds?: Record<string, string | undefined> | null,
   plan?: WeekPlan | null,
+  rules?: CarbRules | null,
 ): TdeeRead {
   const empty: TdeeRead = { spanDays: 0, completeDays: 0, partialDays: 0, excludedDays: 0, weighIns: 0, avgIn: 0, tdee: 0, startW: 0, endW: 0, deltaKg: 0, perWeek: 0, confidence: "none", reason: "体重记录还不够，至少要跨过 14 天。" };
   const smooth = expSmooth(weights.map((row) => ({ date: row.date, value: row.w })));
@@ -110,7 +111,7 @@ export function inferTdee(
     const date = addDays(start.date, i);
     const entries = log[date] || [];
     const kcal = entries.reduce((acc, entry) => acc + (Number(entry.k) || 0), 0);
-    const target = targetsFor(profile, date, kinds, plan).kcal;
+    const target = targetsFor(profile, date, kinds, plan, rules).kcal;
     const weight = intakeWeight(kcal, entries.length, target);
     if (weight === 1) completeDays += 1;
     else if (weight > 0) partialDays += 1;
@@ -162,12 +163,12 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, n));
 }
 
-export function proposeWeek(profile: Profile, plan: WeekPlan | null | undefined, read: TdeeRead, pace: GoalPace, today: string): WeekProposal {
+export function proposeWeek(profile: Profile, plan: WeekPlan | null | undefined, read: TdeeRead, pace: GoalPace, today: string, rules?: CarbRules | null): WeekProposal {
   const monday = mondayOf(today);
   const weightKg = read.endW > 0 ? read.endW : (parseFloat(profile.w) || 80);
   const current = [1, 2, 3, 4, 5, 6, 0].map((wd) => {
     const iso = addDays("2026-01-05", wd === 0 ? 6 : wd - 1);
-    return { wd, tg: targetsFor(profile, iso, null, plan) };
+    return { wd, tg: targetsFor(profile, iso, null, plan, rules) };
   });
   const currentAvg = current.reduce((sum, day) => sum + day.tg.kcal, 0) / 7;
   const desired = read.tdee + dailyKcalDelta(weightKg, pace);
