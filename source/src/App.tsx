@@ -2404,20 +2404,19 @@ button:active,.ct-row:active{transform:scale(.97);opacity:.85}
 .ct-pcell small{color:#cbb6c0}
 .ct-sheet{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.5);display:flex;align-items:flex-end}
 .ct-sheet-card{width:100%;max-height:78vh;overflow:auto;background:#1c1218;border-radius:20px 20px 0 0;padding:16px 16px calc(28px + env(safe-area-inset-bottom));box-sizing:border-box}
-.ct-hero{display:grid;grid-template-columns:minmax(0,1fr) 168px minmax(0,1fr);align-items:center;gap:6px}
-.ct-hero svg{width:168px;height:168px;display:block}
-.ct-side{display:flex;flex-direction:column;gap:16px;min-width:0}
-.ct-side.right{align-items:flex-start;text-align:left}
-.ct-side:not(.right){align-items:flex-end;text-align:right}
-.ct-side span{display:block;color:#a89496;font-size:11px;letter-spacing:.06em}
-.ct-side b{display:block;color:#fff;font-size:22px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
-.ct-side small{color:#cbb6c0;font-size:11px}
-.ct-mbars{display:flex;flex-direction:column;gap:8px;margin-top:6px}
-.ct-mbar div{display:flex;justify-content:space-between;align-items:baseline;color:#cbb6c0;font-size:12px}
-.ct-mbar b{color:#f6e7c1;font-weight:600;font-variant-numeric:tabular-nums}
-.ct-mbar i{display:block;height:4px;margin-top:4px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden}
-.ct-mbar i b{display:block;height:100%;border-radius:4px;transition:width 1s cubic-bezier(.2,.8,.2,1)}
-.ct-streak{margin:2px 0 0;text-align:center;color:#e3b34c;font-size:12px;letter-spacing:.04em}
+.ct-quad{display:grid;grid-template-columns:minmax(0,1fr) minmax(128px,42vw) minmax(0,1fr);grid-template-rows:auto auto;align-items:center;column-gap:6px;row-gap:10px}
+.ct-quad svg{grid-column:2;grid-row:1 / span 2;width:100%;height:auto;max-width:168px;justify-self:center}
+.ct-stat{min-width:0;display:flex;flex-direction:column;gap:1px;font-variant-numeric:tabular-nums}
+.ct-stat.l{align-items:flex-end;text-align:right}
+.ct-stat.r{align-items:flex-start;text-align:left}
+.ct-stat.kcal{grid-column:1;grid-row:1}
+.ct-stat.carb{grid-column:1;grid-row:2}
+.ct-stat.pro{grid-column:3;grid-row:1}
+.ct-stat.fat{grid-column:3;grid-row:2}
+.ct-stat em{font-style:normal;color:rgba(255,255,255,.7);font-size:12px}
+.ct-stat b{color:#fff;font-size:clamp(12px,3.5vw,15px);font-weight:700;line-height:1.15;letter-spacing:-.2px}
+.ct-stat small{font-size:12px;font-weight:800}
+.ct-streak{margin:8px 0 0;text-align:center;color:#e3b34c;font-size:12px;letter-spacing:.04em}
 .ct-atoast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(78px + env(safe-area-inset-bottom)*0.5);z-index:70;display:flex;align-items:center;gap:12px;width:calc(100vw - 32px);max-width:420px;justify-content:space-between;box-sizing:border-box;padding:10px 10px 10px 16px;border-radius:14px;background:#2a1a22;border:1px solid rgba(227,179,76,.28);color:#fff;font-size:15px;box-shadow:0 8px 24px rgba(0,0,0,.5);animation:ctT .25s ease-out}.ct-atoast span{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ct-atoast button{flex:none;min-height:36px;padding:0 12px;border:none;border-radius:10px;background:rgba(227,179,76,.18);color:#e3b34c;font-size:15px;font-weight:700;cursor:pointer}
 @keyframes ctT{from{opacity:0;transform:translate(-50%,12px)}to{opacity:1;transform:translate(-50%,0)}}
 .ct-strip{position:sticky;top:env(safe-area-inset-top);z-index:30;background:#1a1016;border:1px solid rgba(227,179,76,.22);border-radius:14px;padding:8px 12px;font-size:13px;color:#f6efe8;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;gap:6px}
@@ -2618,59 +2617,51 @@ select.ct-mini{width:88px}
 details summary::-webkit-details-marker{display:none}
 `;
 
+function RingStat({ label, now, goal, cap, mark, unit, color, side, banded, slot }: { label: string; now: number; goal: number; cap: number; mark: string; unit: string; color: string; side: "l" | "r"; banded: boolean; slot: string }) {
+  const pc = Math.round(now / (goal || 1) * 100);
+  const gentle = banded && now > cap;
+  const over = banded ? gentle : now > goal;
+  const tone = gentle ? "#e3b34c" : over ? "#ff5c6a" : color;
+  return <div className={`ct-stat ${side} ${slot}`}>
+    <em>{label}</em>
+    <b>{`${Math.round(now)}/${mark}${unit}`}</b>
+    <small style={{ color: tone }}>{`${pc}%${over && !gentle ? "↑" : ""}`}</small>
+  </div>;
+}
+
 function ActRings({ tot, tg, streak }: { tot: { k: number; p: number; c: number; f: number }; tg: { kcal: number; p: number; pMin: number; pMax: number; c: number; cMin: number; cMax: number; f: number }; streak: number }) {
   const [on, setOn] = useState(false);
   useEffect(() => { const t = setTimeout(() => setOn(true), 30); return () => clearTimeout(t); }, []);
   const S = 168, OR = 70, W = 8, cx = 84, cy = 84;
-  const rows: [string, number, number, number, string, string, string][] = [
-    ["热量", tot.k, tg.kcal, tg.kcal, "#ff6b93", "#9b2348", "#d4376c"],
-    ["蛋白", tot.p, tg.pMin, tg.pMax, "#f0c85a", "#c4922a", "#e3b34c"],
-    ["碳水", tot.c, tg.cMin, tg.cMax, "#f0c4ea", "#b46ec0", "#e7b0e4"],
-    ["脂肪", tot.f, tg.f, tg.f, "#ffb086", "#d4784a", "#ffc4a2"]];
+  const rows: [number, number, string, string, string][] = [
+    [tot.k, tg.kcal, "#ff6b93", "#9b2348", "#d4376c"],
+    [tot.p, tg.pMin, "#f0c85a", "#c4922a", "#e3b34c"],
+    [tot.c, tg.cMin, "#f0c4ea", "#b46ec0", "#e7b0e4"],
+    [tot.f, tg.f, "#ffb086", "#d4784a", "#ffc4a2"]];
   const over = tot.k > tg.kcal;
   const leftK = Math.round(Math.abs(tg.kcal - tot.k));
   const RR = (i: number) => OR - W / 2 - i * (W + 3);
-  const bars = [
-    { name: "蛋白", now: tot.p, goal: tg.pMin, cap: tg.pMax, mark: proteinBand(tg.pMin, tg.pMax), color: "#e3b34c" },
-    { name: "碳水", now: tot.c, goal: tg.cMin, cap: tg.cMax, mark: proteinBand(tg.cMin, tg.cMax), color: "#e7b0e4" },
-    { name: "脂肪", now: tot.f, goal: tg.f, cap: tg.f, mark: String(tg.f), color: "#ffb086" },
-  ];
-  return <div className="ct-hero-wrap">
-    <div className="ct-hero">
-      <div className="ct-side">
-        <div><span>已摄入</span><b>{Math.round(tot.k)}</b><small>kcal</small></div>
-        <div><span>目标</span><b>{tg.kcal}</b><small>kcal</small></div>
-      </div>
+  return <div>
+    <div className="ct-quad">
+      <RingStat slot="kcal" label="卡" now={tot.k} goal={tg.kcal} cap={tg.kcal} mark={String(tg.kcal)} unit="" color="#ff6b93" side="l" banded={false} />
+      <RingStat slot="pro" label="蛋" now={tot.p} goal={tg.pMin} cap={tg.pMax} mark={proteinBand(tg.pMin, tg.pMax)} unit="g" color="#e3b34c" side="r" banded />
       <svg viewBox={`0 0 ${S} ${S}`} role="img" aria-label={`热量 ${Math.round(tot.k)}/${tg.kcal}，蛋白 ${Math.round(tot.p)}/${proteinBand(tg.pMin, tg.pMax)}g，碳水 ${Math.round(tot.c)}/${proteinBand(tg.cMin, tg.cMax)}g，脂肪 ${Math.round(tot.f)}/${tg.f}g`}>
         <defs>
-          {rows.map((r, i) => <linearGradient key={i} id={`rg${i}`} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={r[5]} /><stop offset="1" stopColor={r[4]} /></linearGradient>)}
+          {rows.map((r, i) => <linearGradient key={i} id={`rg${i}`} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={r[3]} /><stop offset="1" stopColor={r[2]} /></linearGradient>)}
         </defs>
         {rows.map((r, i) => {
           const R = RR(i), C = 2 * Math.PI * R;
-          const p = on ? Math.max(0, r[1] / (r[2] || 1)) : 0;
-          const frac = Math.min(1, p);
+          const frac = Math.min(1, on ? Math.max(0, r[0] / (r[1] || 1)) : 0);
           return <g key={i} transform={`rotate(-90 ${cx} ${cy})`}>
-            <circle cx={cx} cy={cy} r={R} fill="none" stroke={r[6]} strokeOpacity={0.18} strokeWidth={W} />
+            <circle cx={cx} cy={cy} r={R} fill="none" stroke={r[4]} strokeOpacity={0.18} strokeWidth={W} />
             <circle cx={cx} cy={cy} r={R} fill="none" stroke={`url(#rg${i})`} strokeWidth={W} strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - frac)} style={{ transition: "stroke-dashoffset 1.1s cubic-bezier(.2,.8,.2,1)" }} />
           </g>;
         })}
         <text data-testid="left" x={cx} y={cy - 6} textAnchor="middle" dominantBaseline="central" fontSize={28} fontWeight={800} fill={over ? "#ff5c6a" : "#fff"} style={{ fontVariantNumeric: "tabular-nums" }}>{leftK}</text>
         <text x={cx} y={cy + 16} textAnchor="middle" dominantBaseline="central" fontSize={11} fill={over ? "#ff5c6a" : "rgba(255,255,255,.62)"}>{over ? "超出" : "还可以吃"}</text>
       </svg>
-      <div className="ct-side right">
-        <div><span>{over ? "超出" : "剩余"}</span><b>{leftK}</b><small>kcal</small></div>
-        <div><span>蛋白</span><b>{Math.round(tot.p)}</b><small>{`/${proteinBand(tg.pMin, tg.pMax)} g`}</small></div>
-      </div>
-    </div>
-    <div className="ct-mbars" aria-label="宏量">
-      {bars.map((bar) => {
-        const pct = Math.min(100, Math.round(bar.now / (bar.goal || 1) * 100));
-        const soft = bar.now > bar.cap;
-        return <div key={bar.name} className="ct-mbar">
-          <div><span>{bar.name}</span><b>{`${Math.round(bar.now)}/${bar.mark}g`}</b></div>
-          <i><b style={{ width: `${on ? pct : 0}%`, background: soft ? "#e3b34c" : bar.color }} /></i>
-        </div>;
-      })}
+      <RingStat slot="carb" label="碳" now={tot.c} goal={tg.cMin} cap={tg.cMax} mark={proteinBand(tg.cMin, tg.cMax)} unit="g" color="#e7b0e4" side="l" banded />
+      <RingStat slot="fat" label="脂" now={tot.f} goal={tg.f} cap={tg.f} mark={String(tg.f)} unit="g" color="#ffb086" side="r" banded={false} />
     </div>
     {streak > 0 && <p className="ct-streak">{`达标 ${streak} 天`}</p>}
   </div>;
