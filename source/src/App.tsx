@@ -13,6 +13,7 @@ import { applyProposal, inferTdee, parseAdaptUndo, parseGoalPace, proposeWeek, t
 import { cycleCaption, leanMass, parseCarbRules, partLabel, tierOf, PARTS, type CarbRules, type CarbTier, type TrainPart } from "./logic";
 import { parseLifts, type Lift } from "./train";
 import { TrainPanel } from "./trainUi";
+import { chainFoods } from "./chainFoods";
 
 type SuppItem = { n: string; dose: string; k: number; p: number; c: number; f: number };
 const DEF_SUPP: SuppItem[] = [{ n: "乳清蛋白", dose: WHEY_DOSE, ...WHEY_SCOOP }, { n: "肌酸 5g", dose: "", k: 0, p: 0, c: 0, f: 0 }, { n: "锌镁片", dose: "", k: 0, p: 0, c: 0, f: 0 }];
@@ -989,6 +990,7 @@ const BASE: Food[] = [
   ...RAW4.map((r: R2) => ({ n: r[0], k: r[1], p: r[2], c: r[3], f: r[4], g: r[5], u: r[6], t: r[7] })),
   { n: "乳清蛋白(按勺)", ...WHEY_SCOOP, g: 1, su: "勺", u: WHEY_NOTE, t: "补剂 蛋白粉 健身 高蛋白 whey" },
   { n: "一水肌酸", k: 0, p: 0, c: 0, f: 0, g: 5, u: "每天3–5g，热量和三大营养素都按0计", t: "补剂 肌酸 健身 creatine" },
+  ...chainFoods(),
 ];
 const CN_LIB: Food[] = CN_FOODS.map(([n, k, p, c, f, py, ini, g]) => ({ n, k, p, c, f, py, ini, g: 100, u: "100g可食部", t: `成分表 ${g}` }));
 const BASE_NAMES = [...BASE.map((b) => b.n), ...CN_LIB.map((b) => b.n)];

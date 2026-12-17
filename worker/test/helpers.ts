@@ -1,10 +1,11 @@
 import { env } from "cloudflare:workers";
 import sql from "../migrations/0001_init.sql?raw";
+import barcodes from "../migrations/0002_barcodes.sql?raw";
 import type { Mailer, OutboundMail } from "../src/channel";
 import { handle, type HandleDeps } from "../src/index";
 
 export async function resetDb(): Promise<void> {
-  const statements = sql
+  const statements = `${sql}\n${barcodes}`
     .replace(/--[^\n]*/g, "")
     .split(";")
     .map((part) => part.trim())
@@ -16,6 +17,8 @@ export async function resetDb(): Promise<void> {
     env.DB.prepare("DELETE FROM auth_codes"),
     env.DB.prepare("DELETE FROM identities"),
     env.DB.prepare("DELETE FROM users"),
+    env.DB.prepare("DELETE FROM barcodes"),
+    env.DB.prepare("DELETE FROM barcode_events"),
   ]);
 }
 

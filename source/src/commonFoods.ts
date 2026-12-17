@@ -566,7 +566,7 @@ export const SEED_BARCODES: Record<string, { n: string; k: number; p: number; c:
   "6959909102831": { n: "九牛巴氏鲜奶", k: 266 / KJ_PER_KCAL, p: 3, c: 4.4, f: 3.8 },
 };
 
-export type BarHit = { n: string; k: number; p: number; c: number; f: number };
+export type BarHit = { n: string; k: number; p: number; c: number; f: number; servingG?: number };
 
 export function recallBarcode(code: string): BarHit | null {
   const cc = code.replace(/\D/g, "");
@@ -584,7 +584,9 @@ export function rememberBarcode(code: string, food: BarHit): void {
   if (!(food.k > 0) && !(food.p > 0) && !(food.c > 0) && !(food.f > 0)) return;
   try {
     const mem = JSON.parse(localStorage.getItem(BAR_KEY) || "{}") as Record<string, BarHit>;
-    mem[cc] = food;
+    const hit: BarHit = { n: food.n, k: food.k, p: food.p, c: food.c, f: food.f };
+    if (food.servingG && food.servingG > 0) hit.servingG = food.servingG;
+    mem[cc] = hit;
     localStorage.setItem(BAR_KEY, JSON.stringify(mem));
     noteLocalDataChanged();
   } catch { /* ignore */ }
