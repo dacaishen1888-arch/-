@@ -139,6 +139,27 @@ export function matchFood(token: string): CatalogFood | null {
   return best && best.score >= 55 ? best.food : null;
 }
 
+function exactCatalog(token: string): CatalogFood | null {
+  const t = normFoodKey(fixTypos(token));
+  if (!t) return null;
+  for (const food of COMMON_FOODS) {
+    if (normFoodKey(food.name) === t) return food;
+    for (const alias of food.aliases) if (normFoodKey(alias) === t) return food;
+  }
+  return null;
+}
+
+/** 待添加合并：只认同名或同一个内置别名。名字里带了别的菜，不能因为包含短名就合成一条。 */
+export function sameDish(a: string, b: string): boolean {
+  const na = normFoodKey(a);
+  const nb = normFoodKey(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  const fa = exactCatalog(a);
+  const fb = exactCatalog(b);
+  return !!fa && fa.name === fb?.name;
+}
+
 export function foodsMatch(a: string, b: string): boolean {
   const na = normFoodKey(a);
   const nb = normFoodKey(b);
@@ -487,12 +508,11 @@ export function parseLabelText(raw: string): LabelRead {
     if (!energyUnit) energyUnit = "kcal";
   }
   const any = (kcal != null && kcal > 0) || (protein != null && protein > 0) || (fat != null && fat > 0) || (carbs != null && carbs > 0) || explicitZero;
-  const perBasis = per100 || !servingGrams;
   return {
     readable: any,
     name,
-    per100: perBasis,
-    basisGrams: perBasis ? 100 : servingGrams || 100,
+    per100,
+    basisGrams: per100 ? 100 : (servingGrams || 100),
     servingGrams,
     kcal: any ? kcal : null,
     protein, fat, carbs,
@@ -521,7 +541,8 @@ export function userPortionGrams(text: string): number | null {
 }
 
 export function looksLikeLabel(text: string): boolean {
-  return /营养成分|能量|热量/.test(text) && /蛋白|脂肪|碳水/.test(text) && /\d/.test(text);
+  const cue = /营养成分|每\s*100\s*(?:g|克|ml|毫升)|每份|食用份量|能量|千焦|\bkJ\b/i.test(text);
+  return cue && /蛋白|脂肪|碳水/.test(text) && /\d/.test(text);
 }
 
 export type LabelPending = {
@@ -542,21 +563,35 @@ export function pendingFromLabel(source: string, userText = ""): LabelPending {
   const uttered = userText && !looksLikeLabel(userText) ? parseUtterance(userText) : null;
   const hintedName = uttered && uttered.foods.length === 1 ? uttered.foods[0].name : "";
   const name = label.name || hintedName || "包装食品";
-  const basis = label.basisGrams || 100;
+  const serving = label.servingGrams;
+  let grams = userGrams || serving || 100;
+  let basis = 100;
+  let m = 1;
+  if (label.per100) {
+    basis = 100;
+    grams = userGrams || serving || 100;
+    m = grams / basis;
+  } else if (serving) {
+    basis = serving;
+    grams = userGrams || serving;
+    m = basis > 0 ? grams / basis : 1;
+  } else {
+    grams = userGrams || 100;
+    basis = grams;
+    m = 1;
+  }
   if (!label.readable || label.kcal == null) {
-    const grams = userGrams || label.servingGrams || basis;
     return { name, grams, kcal: 0, protein: 0, carbs: 0, fat: 0, missing: true, barcode: label.barcode, reply: "营养未识别，请补充。没有按 0 千卡记入。" };
   }
-  const grams = userGrams || label.servingGrams || basis;
-  const m = grams / basis;
   const kcal = label.kcal * m;
   const protein = (label.protein || 0) * m;
   const carbs = (label.carbs || 0) * m;
   const fat = (label.fat || 0) * m;
   const unitNote = label.energyUnit === "kJ" ? "标签千焦已÷4.184。" : "";
-  const gramNote = userGrams ? `按你给的 ${userGrams}g 换算，不用再填克数。` : label.servingGrams ? `按标签份量 ${label.servingGrams}g。` : `先按 ${grams}g，可改克数。`;
   const sodium = label.sodiumMg != null ? `钠约 ${Math.round(label.sodiumMg * m)}mg，不计入热量。` : "";
-  const reply = `${name} 每${basis}g 约 ${Math.round(label.kcal)} kcal。${unitNote}${gramNote}${sodium}点确认添加才会写入记录。`;
+  const reply = label.per100
+    ? `${name} 每100g 约 ${Math.round(label.kcal)} kcal。${unitNote}${userGrams ? `按你给的 ${userGrams}g 换算，不用再填克数。` : serving ? `按标签份量 ${serving}g。` : `先按 ${grams}g，可改克数。`}${sodium}点确认添加才会写入记录。`
+    : `${name} 这份 ${grams}g 约 ${Math.round(kcal)} kcal。${unitNote}${serving && userGrams && userGrams !== serving ? `按标签每份 ${serving}g 换算。` : ""}${sodium}点确认添加才会写入记录。`;
   return { name, grams, kcal, protein, carbs, fat, missing: false, barcode: label.barcode, reply };
 }
 
