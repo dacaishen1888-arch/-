@@ -3,7 +3,8 @@ import { Text } from "grok/canvas";
 import { COMMON_FOODS, SHORTCUTS, hitFromShortcut, looksLikeLabel, recallBarcode, rememberBarcode, type BarHit } from "./commonFoods";
 import { contributeBarcode, lookupBarcode, syncToken, toPer100 } from "./barcodeLookup";
 import { MEALS, type Food } from "./logic";
-import { addLocalHit, buildChatMessages, callAiRaw, dedupeSentences, entriesFromPending, fallbackTurn, loadAi, looksLikeApiKey, newPendingId, pendingFromHit, pendingFromPhoto, pendingToFood, per100, resolveTurn, scalePending, upsertPending, withBase, PHOTO_SYS, type PendingFood } from "./aiChat";
+import { AiNeedConnect, aiRoute, chat } from "./aiClient";
+import { addLocalHit, buildChatMessages, dedupeSentences, entriesFromPending, fallbackTurn, loadAi, looksLikeApiKey, newPendingId, pendingFromHit, pendingFromPhoto, pendingToFood, per100, resolveTurn, scalePending, upsertPending, withBase, PHOTO_SYS, type PendingFood } from "./aiChat";
 import { portionFromName } from "./parseMeal";
 
 const MEAL_C: Record<string, string> = { "早餐": "#f0c85a", "训练后": "#ff7aa2", "午餐": "#e2b6f2", "晚餐": "#d08ae0", "加餐": "#ffb086" };
@@ -48,13 +49,15 @@ async function readBarcodeFile(file: File): Promise<string> {
   } catch { return ""; }
 }
 
-function answerKnown(text: string): string {
+function answerKnown(text: string, connectQwen: boolean): string {
   const food = COMMON_FOODS.find((f) => f.aliases.some((a) => a.length >= 2 && text.includes(a))) || null;
-  if (!food) return "这是营养问题，没有记成食物。可以到设置里填写智谱 Key，让模型一起回答。";
+  if (!food) return connectQwen
+    ? "这是营养问题，没有记成食物。连接千问账号后可以让模型一起回答。"
+    : "这是营养问题，没有记成食物。可以到设置里填写智谱 Key，让模型一起回答。";
   return `${food.name}大约每100g ${Math.round(food.k)} kcal，蛋白 ${food.p}g、碳水 ${food.c}g、脂肪 ${food.f}g。这是内置估算，没有写入饮食记录。`;
 }
 
-export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, onRemember, compact = false, slim = false, buryTools = false, foods = [] }: {
+export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, onRemember, onNeedQwen, compact = false, slim = false, buryTools = false, foods = [] }: {
   date: string;
   meal: string;
   today: string;
@@ -63,6 +66,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   flash: (m: string) => void;
   onCommit: (items: PendingFood[], when: string) => void;
   onRemember: (foods: BarFood[]) => void;
+  onNeedQwen?: () => void;
   compact?: boolean;
   slim?: boolean;
   foods?: readonly Food[];
@@ -73,6 +77,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   const [txt, setTxt] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [needQwen, setNeedQwen] = useState(false);
   const [code, setCode] = useState("");
   const [bf, setBf] = useState<BarFood | null>(null);
   const [missCode, setMissCode] = useState("");
@@ -114,28 +119,37 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   const sendText = async (text: string) => {
     const shown = text.trim();
     if (!shown || busy) { if (!shown) setErr("先说一下吃了什么，或问一个营养问题"); return; }
-    if (looksLikeApiKey(shown)) { setErr("请到设置里填写智谱 Key。对话不会保存或上传这段文字。"); return; }
-    setErr(""); setBusy(true); setTxt("");
+    if (looksLikeApiKey(shown)) { setErr(aiRoute() === "legacy" || aiRoute() === "need-zhipu" || aiRoute() === "zhipu" || aiRoute() === "qwen-zhipu" ? "请到设置里填写智谱 Key。对话不会保存或上传这段文字。" : "请到设置里连接千问账号。对话不会保存或上传这段文字。"); return; }
+    setErr(""); setNeedQwen(false); setBusy(true); setTxt("");
     setMessages((m) => [...m, { id: newPendingId(), role: "user", text: shown }]);
-    const cfg = loadAi();
-    const localOnly = !cfg.key.trim();
+    const route = aiRoute();
+    const noModel = route === "need-qwen" || route === "need-zhipu" || (route === "legacy" && !loadAi().key.trim());
+    const blocked = (message: string) => {
+      setNeedQwen(route === "need-qwen");
+      setErr(message);
+      pushBot(message);
+    };
     try {
-      if (localOnly || looksLikeLabel(shown)) {
+      if (noModel || looksLikeLabel(shown)) {
         if (/[?？]|吗|多少|为什么|热量高/.test(shown) && !/吃了|记一下|再加|改成/.test(shown)) {
-          pushBot(answerKnown(shown));
+          pushBot(answerKnown(shown, route === "need-qwen"));
           return;
         }
         const fb = fallbackTurn(pendingRef.current, shown, today, foods);
         if (fb) { applyTurn(fb); return; }
-        if (localOnly) {
-          const msg = "还没有设置智谱 API Key，内置表也没认出食物。可以换个说法，或到设置填写（只保存在本机）。";
-          setErr(msg); pushBot(msg); return;
+        if (route === "need-qwen") { blocked("连接千问账号后可用"); return; }
+        if (route === "need-zhipu") { blocked("还没有可用的模型。请连接千问账号，或在 AI 服务里填写智谱 Key。"); return; }
+        if (noModel) {
+          blocked("还没有设置智谱 API Key，内置表也没认出食物。可以换个说法，或到设置填写（只保存在本机）。");
+          return;
         }
       }
       const hist = messages.map((m) => ({ role: m.role, content: m.text }));
-      const raw = await callAiRaw(cfg, buildChatMessages(pendingRef.current, hist, shown), cfg.tm);
-      applyTurn(resolveTurn(pendingRef.current, shown, raw, today, foods));
+      const result = await chat({ messages: buildChatMessages(pendingRef.current, hist, shown), timeoutMs: 25000 });
+      if (result.notice) setErr(result.notice);
+      applyTurn(resolveTurn(pendingRef.current, shown, result.text, today, foods));
     } catch (e) {
+      if (e instanceof AiNeedConnect) { blocked("连接千问账号后可用"); return; }
       const fb = fallbackTurn(pendingRef.current, shown, today, foods);
       if (fb) { applyTurn({ ...fb, reply: `模型暂时不可用，已改用内置食物表。${fb.reply}` }); return; }
       const msg = e instanceof Error ? e.message : "出错了";
@@ -147,8 +161,9 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   const onPhoto = async (file: File) => {
     if (busy) return;
     const hint = txt.trim();
-    setErr(""); setBusy(true); setTxt("");
-    if (!loadAi().key.trim()) {
+    setErr(""); setNeedQwen(false); setBusy(true); setTxt("");
+    const route = aiRoute();
+    if (route === "legacy" && !loadAi().key.trim()) {
       const msg = "还没有智谱 API Key。请到右上角设置填写，Key 只保存在本机。填好后才能拍照认食物或营养成分表。";
       setErr(msg); pushBot(msg); setBusy(false); return;
     }
@@ -163,13 +178,25 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
         pushBot(`从照片读到条码，对上「${known.n}」。每100g约 ${Math.round(known.k)} kcal。可改克数，点确认才写入。`);
         return;
       }
-      const cfg = loadAi();
+      if (route === "need-qwen") {
+        const msg = "连接千问账号后可用";
+        setNeedQwen(true); setErr(msg); pushBot(msg); return;
+      }
+      if (route === "need-zhipu") {
+        const msg = "还没有可用的模型。请连接千问账号，或在 AI 服务里填写智谱 Key。";
+        setErr(msg); pushBot(msg); return;
+      }
       const img = await downscale(file);
-      const raw = await callAiRaw(cfg, [
-        { role: "system", content: PHOTO_SYS },
-        { role: "user", content: [{ type: "image_url", image_url: { url: img } }, { type: "text", text: hint || "判断这是一餐食物还是包装营养成分表。只返回 JSON，不要计算热量。" }] },
-      ], cfg.vm, { vision: true, timeoutMs: 45000 });
-      const seen = pendingFromPhoto(raw, foods, meal);
+      const result = await chat({
+        messages: [
+          { role: "system", content: PHOTO_SYS },
+          { role: "user", content: [{ type: "image_url", image_url: { url: img } }, { type: "text", text: hint || "判断这是一餐食物还是包装营养成分表。只返回 JSON，不要计算热量。" }] },
+        ],
+        vision: true,
+        timeoutMs: 45000,
+      });
+      if (result.notice) setErr(result.notice);
+      const seen = pendingFromPhoto(result.text, foods, meal);
       if (!seen.pending.length) { setErr(seen.reply); pushBot(seen.reply); return; }
       setPending((ps) => seen.pending.reduce((acc, item) => upsertPending(acc, item), ps));
       if (seen.pending.some((p) => p.missing)) setErr("有的没对上，请点候选或补营养。点确认添加才会写入。");
@@ -285,6 +312,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
       <div className={buryTools ? "ct-bury" : undefined} style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         <label style={lab}>拍照<input data-testid="photo-camera" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>
         <label style={{ ...lab, background: "#24161c" }}>从相册选<input data-testid="photo-album" type="file" accept="image/*" style={{ display: "none" }} onChange={photoPick} /></label>
+        <button type="button" data-testid="scan-btn" onClick={() => scan ? stopCam() : startCam()} style={{ ...lab, background: "#24161c" }}>{scan ? "停止扫码" : "扫条码"}</button>
       </div>
       {!slim && <div data-testid="portion-bar" className="ct-sc" aria-label="份量快捷">
         {SHORTCUTS.map((s) => <button type="button" key={s.id} data-testid={`sc-${s.id}`} onClick={() => { const hit = hitFromShortcut(s.id); if (!hit) return; setPending((ps) => addLocalHit(ps, { ...hit, meal })); }}>{s.label}</button>)}
@@ -300,7 +328,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
         {messages.map((m) => <div key={m.id} className={`ct-bub ${m.role === "user" ? "user" : "bot"}`}>{m.text}</div>)}
         {busy && <div className="ct-bub bot" role="status">正在估算…</div>}
       </div>}
-      {err && <div data-testid="ai-error" role="alert" style={{ color: "#ffb020", fontSize: 14 }}>{err}</div>}
+      {err && <div data-testid="ai-error" role="alert" style={{ color: "#ffb020", fontSize: 14 }}>{err}{needQwen && onNeedQwen ? <button type="button" onClick={onNeedQwen} style={{ marginLeft: 8, minHeight: 36, padding: "0 10px", borderRadius: 10, border: "1px solid #e3b34c", background: "transparent", color: "#e3b34c" }}>去连接千问账号</button> : null}</div>}
       {pending.length > 0 && (
         <div data-testid="ai-pending" className="ct-pend" onPointerDown={(e) => { const t = e.target as HTMLElement; if (t.closest?.("[data-testid=ai-confirm]")) return; arm(); }}>
           <div style={{ color: "#fff", fontWeight: 700 }}>{`待添加 ${pending.length} 样 · 约 ${kcal} kcal`}</div>
@@ -344,7 +372,6 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
       {!compact && <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         <button type="button" data-testid="ai-send" disabled={busy} onClick={() => sendText(txt)} style={{ minHeight: 44, padding: "0 16px", borderRadius: 12, border: "none", background: "#e3b34c", color: "#1a1008", fontWeight: 700, fontSize: 16, opacity: busy ? 0.6 : 1 }}>发送</button>
         <label style={lab}>拍照识标签<input data-testid="photo-input" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>
-        <button type="button" data-testid="scan-btn" onClick={() => scan ? stopCam() : startCam()} style={{ ...lab, background: "#24161c" }}>{scan ? "停止扫码" : "扫条码"}</button>
         <label style={{ ...lab, background: "#24161c" }}>相册条码<input data-testid="barcode-file" type="file" accept="image/*" style={{ display: "none" }} onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; readBarcodeFile(f).then((c) => { if (c) { setCode(c.replace(/\D/g, "")); lookup(c); } else setErr("这张图里没有认出条码。可以改拍营养成分表，或手动输入。"); }); }} /></label>
       </div>}
       {scan && <video ref={vid} playsInline muted style={{ width: "100%", maxHeight: 240, borderRadius: 10, background: "#000" }} />}

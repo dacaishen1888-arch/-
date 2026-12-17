@@ -6,8 +6,12 @@ import { parseMealLog } from "./parseMeal";
 import { capturePage, deliverShot } from "./sharePage";
 import { pinyinScore } from "./pinyin";
 import { AiChat } from "./AiChat";
-import { entriesFromPending, loadAi, pendingToFood, testZhipu, type AiCfg } from "./aiChat";
-import { AccountSync, SyncDot } from "./accountSync";
+import { entriesFromPending, pendingToFood } from "./aiChat";
+import { AiService } from "./aiService";
+import { LoginScreen } from "./loginScreen";
+import { requireLogin } from "./requireLogin";
+import { AccountSync, SyncDot, useSyncStatus } from "./accountSync";
+import { DayBoard, Sheet, leadingBlanks, monthDates, shiftMonth, type CalCell } from "./dayBoard";
 import { installCloudSync, SYNC_APPLY_EVENT } from "./sync";
 import { noteLocalDataChanged } from "./syncBus";
 import { applyProposal, inferTdee, parseAdaptUndo, parseGoalPace, proposeWeek, type AdaptUndo, type GoalPace } from "./adaptive";
@@ -1262,6 +1266,11 @@ function GramPad({ grams, onChange }: { grams: number; onChange: (n: number) => 
 
 export default function App() {
   const th = useGrokTheme();
+  const syncStatus = useSyncStatus();
+  const [localOnly, setLocalOnly] = useState(() => { try { return sessionStorage.getItem("ct_local_only") === "1"; } catch { return false; } });
+  const [calMode, setCalMode] = useState<"week" | "month">("week");
+  const [sheetDay, setSheetDay] = useState("");
+  const [planWd, setPlanWd] = useState<number | null>(null);
   const today = shanghaiToday();
   const [profile, setProfile] = useState<Profile>(() => ({ ...PROFILE_DEFAULT, ...load<Profile>("fl_profile_v2", PROFILE_DEFAULT) }));
   const [dayKinds, setDayKinds] = useState<Record<string, DayKind>>(() => {
@@ -1807,11 +1816,18 @@ export default function App() {
       flash("生成图片失败");
     }
   };
+  const calDates = calMode === "week" ? weekDates(mondayOf(date)) : monthDates(date);
+  const calStats = useMemo(() => analyzeDates(log, calDates, profile, savedTargets, dayKinds, weekPlan, carbRules), [log, date, calMode, profile, savedTargets, dayKinds, weekPlan, carbRules]);
+  useEffect(() => { if (speechFoods.length >= 2) setSpeechOpen(true); }, [q, speechFoods.length]);
   const shareShot = () => shareNode(document.querySelector("[data-ct-page]"), `${date} · 我的卡路里`, `我的卡路里-${date}.png`);
   const shareWeek = () => shareNode(document.querySelector("[data-week-card]"), `${summary.monday} 这一周 · 我的卡路里`, `我的卡路里-周总结-${summary.monday}.png`);
   const shareIcon = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12" /><path d="M7 8l5-5 5 5" /><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" /></svg>;
+  const openAi = () => { setTab("mine"); window.setTimeout(() => document.getElementById("ai-service")?.scrollIntoView({ block: "start" }), 30); };
+  const whoName = (profile.nick || "").trim() || (syncStatus.email ? syncStatus.email.split("@")[0] : "") || "本机";
+  const whoMark = (whoName.slice(0, 1) || "我").toUpperCase();
+  if (requireLogin() && !syncStatus.loggedIn && !localOnly) return <LoginScreen onLocal={() => { try { sessionStorage.setItem("ct_local_only", "1"); } catch { /* ignore */ } setLocalOnly(true); }} />;
   return (
-    <Page action={tab !== "settings" ? <span style={{ display: "flex", gap: 8, alignItems: "center" }}><SyncDot />{(tab === "log" || tab === "trend" || tab === "train") && <button type="button" className="ct-gear" data-share-hide="1" aria-label="分享长图" onClick={shareShot}>{shareIcon}</button>}<button className="ct-gear" aria-label="设置" onClick={() => { setPrevTab(tab === "add" ? "log" : tab); setTab("settings"); window.scrollTo(0, 0); }}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg></button></span> : undefined} title={tab === "log" ? "今日" : tab === "train" ? "训练" : tab === "trend" ? "数据分析" : tab === "add" ? "添加" : "设置"} summary=" " width="column" lang="zh-Hans">
+    <Page action={<span style={{ display: "flex", gap: 8, alignItems: "center" }}><SyncDot />{(tab === "log" || tab === "trend" || tab === "train") && <button type="button" className="ct-gear" data-share-hide="1" aria-label="分享长图" onClick={shareShot}>{shareIcon}</button>}<button type="button" className="ct-who" aria-label={`账号 ${whoName}`} onClick={() => { setTab("mine"); window.scrollTo(0, 0); }}>{profile.avatar ? <img className="ct-ava" src={profile.avatar} alt="" /> : <span className="ct-ava">{whoMark}</span>}<span>{whoName}</span></button></span>} title={tab === "log" ? "今日" : tab === "train" ? "训练" : tab === "trend" ? "数据" : tab === "add" ? "添加" : "我的"} summary=" " width="column" lang="zh-Hans">
       <style>{CSS}</style>
       <div className="ct-stack">
       {tab === "log" && <p className="ct-hsub" style={{ marginTop: -4 }}>{`${date} · ${typeText}${dayKinds[date] ? " · 手动" : ""}`}</p>}
@@ -1891,7 +1907,7 @@ export default function App() {
                 </select>
                 {Object.keys(tpls).map((n: string) => <button type="button" key={n} className="ct-chipbtn" onClick={() => placeRoutine(n, tpls[n] || [], 1, meal)}>{`套餐 ${n}`}</button>)}
               </div>
-              <AiChat buryTools slim compact={!showAi} foods={FOODS} date={date} meal={meal} today={today} setDate={setDate} setMeal={pickMeal} flash={flash} onRemember={(fs: Food[]) => rememberFoods(fs)} onCommit={(items, when) => { const es = entriesFromPending(items, meal).map((e) => ({ ...e, id: 0 })); rememberFoods(items.map(pendingToFood)); cloneTo(es, when, false); }} />
+              <AiChat buryTools slim compact={!showAi} foods={FOODS} date={date} meal={meal} today={today} setDate={setDate} setMeal={pickMeal} flash={flash} onNeedQwen={openAi} onRemember={(fs: Food[]) => rememberFoods(fs)} onCommit={(items, when) => { const es = entriesFromPending(items, meal).map((e) => ({ ...e, id: 0 })); rememberFoods(items.map(pendingToFood)); cloneTo(es, when, false); }} />
               {bMode && <div className="ct-batch" style={{ border: `1px solid ${MEAL_C[meal]}66`, background: `${MEAL_C[meal]}12`, borderRadius: 14, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ color: th.text.secondary, fontSize: 13 }}>{bSel.length ? `已选 ${bSel.length} 样 → ${meal}，可调整数量` : "点选搜索结果或「最近」里的食物，可多选"}</div>
                 {bSel.map((x: BSel) => <div key={x.key} style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -1904,12 +1920,16 @@ export default function App() {
               </div>}
               {q.trim() && !speechRows.length && !pick && matches.length > 0 && (
                 <div style={{ border: `1px solid ${th.border.default}`, borderRadius: 10, maxHeight: "55vh", overflowY: "auto", WebkitOverflowScrolling: "touch" }}>
-                  {matches.slice(0, 30).map((f: Food) => (
-                    <div key={f.n} className="ct-row" data-sel={bHas("f:" + f.n) ? "1" : undefined} onClick={() => { if (bMode) { bTog({ key: "f:" + f.n, f, q: String(gramsUsed(f.n, f.g)) }); return; } const e = entryFromFood(f, gramsUsed(f.n, f.g), meal); cloneTo([{ ...e, id: 0 }]); clearQ(); }} style={{ minHeight: 44, boxSizing: "border-box", alignItems: "center", padding: "10px 12px", cursor: "pointer", borderBottom: `1px solid ${th.border.subtle}`, color: th.text.primary, fontSize: th.font.body2.fontSize, display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 6 }}>
-                      {bMode && <span aria-hidden style={{ width: 24, height: 24, borderRadius: 12, flex: "0 0 24px", display: "inline-flex", alignItems: "center", justifyContent: "center", background: bHas("f:" + f.n) ? MEAL_C[meal] : "transparent", border: `2px solid ${MEAL_C[meal]}`, color: "#fff", fontSize: 14 }}>{bHas("f:" + f.n) ? "✓" : ""}</span>}<span style={{ flex: "1 1 auto" }}>{f.n}{f.mine ? " ·我的" : ""}<br /><span style={{ color: th.text.tertiary, fontSize: 13 }}>{f.su ? `每${f.su} ` : "每100g "}{f.k}kcal · P{f.p} C{f.c} F{f.f}</span></span>
-                      <input className="ct-mini" inputMode="decimal" aria-label={`${f.n} 这次克数`} placeholder={String(gramsUsed(f.n, f.g))} value={rowG[f.n] ?? ""} onClick={(ev: { stopPropagation: () => void }) => ev.stopPropagation()} onChange={(ev: ChangeEvent<HTMLInputElement>) => setRowG((M) => ({ ...M, [f.n]: ev.target.value.replace(/[^0-9.]/g, "") }))} />
+                  {matches.slice(0, 30).map((f: Food) => {
+                    const addHit = () => { if (bMode) { bTog({ key: "f:" + f.n, f, q: String(gramsUsed(f.n, f.g)) }); return; } const e = entryFromFood(f, gramsUsed(f.n, f.g), meal); cloneTo([{ ...e, id: 0 }]); clearQ(); };
+                    return (
+                    <div key={f.n} className="ct-row" data-sel={bHas("f:" + f.n) ? "1" : undefined} style={{ minHeight: 44, boxSizing: "border-box", alignItems: "center", padding: "10px 12px", borderBottom: `1px solid ${th.border.subtle}`, color: th.text.primary, fontSize: th.font.body2.fontSize, display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 6 }}>
+                      {bMode && <span aria-hidden style={{ width: 24, height: 24, borderRadius: 12, flex: "0 0 24px", display: "inline-flex", alignItems: "center", justifyContent: "center", background: bHas("f:" + f.n) ? MEAL_C[meal] : "transparent", border: `2px solid ${MEAL_C[meal]}`, color: "#fff", fontSize: 14 }}>{bHas("f:" + f.n) ? "✓" : ""}</span>}<button type="button" onClick={addHit} style={{ flex: "1 1 auto", textAlign: "left", border: "none", background: "none", color: "inherit", font: "inherit", cursor: "pointer", minHeight: 44 }}>{f.n}{f.mine ? " ·我的" : ""}<br /><span style={{ color: th.text.tertiary, fontSize: 13 }}>{f.su ? `每${f.su} ` : "每100g "}{f.k}kcal · P{f.p} C{f.c} F{f.f}</span></button>
+                      <input className="ct-mini" inputMode="decimal" aria-label={`${f.n} 这次克数`} placeholder={String(gramsUsed(f.n, f.g))} value={rowG[f.n] ?? ""} onChange={(ev: ChangeEvent<HTMLInputElement>) => setRowG((M) => ({ ...M, [f.n]: ev.target.value.replace(/[^0-9.]/g, "") }))} />
+                      <button type="button" aria-label="调整克数" className="ct-ic" onClick={() => { setPick(f.n); setGrams(String(gramsUsed(f.n, f.g))); }}>✎</button>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
               {q.trim() && !speechRows.length && matches.length === 0 && (
@@ -1961,7 +1981,7 @@ export default function App() {
         </div>
       </Section>
       {speechRows.length > 0 && <div className="ct-dock" data-testid="speech-dock">
-        <button type="button" className="ct-dock-sum" aria-expanded={speechOpen} onClick={() => setSpeechOpen((v: boolean) => !v)}>{`${speechRows.length} 样 · ${speechKcal} kcal`}</button>
+        <button type="button" className="ct-dock-sum" aria-expanded={speechOpen} onClick={() => setSpeechOpen((v: boolean) => !v)}>{`${speechRows.length} 样 · ${speechRows.map((food) => food.name).join("、")} · ${speechKcal} kcal`}</button>
         {speechOpen && <div className="ct-dock-edit">{speechRows.map((food, index) => <label key={`${food.name}-${index}`} className="ct-dock-row"><span>{food.name}</span><input aria-label={`${food.name} 克数`} inputMode="decimal" value={speechG[index] ?? String(food.grams || "")} onChange={(ev: ChangeEvent<HTMLInputElement>) => setSpeechG((M) => ({ ...M, [index]: ev.target.value.replace(/[^0-9.]/g, "") }))} /><span>g</span></label>)}</div>}
         <button type="button" className="ct-dock-go" data-testid="speech-confirm" onClick={confirmSpeech}>确认</button>
       </div>}
@@ -2016,10 +2036,11 @@ export default function App() {
                   </div>
                   {needsTrainCarb(train, m, mc) && <p className="ct-carb" data-testid={`carb-${m}`}>训练前后补碳：建议各 40–60g</p>}
                   {es.map((e: Entry) => (
-                    <div key={e.id} className={`ct-swipe${swipeId === e.id ? " open" : ""}`} onPointerDown={(ev) => { if ((ev.target as HTMLElement).closest("button,input,select")) return; swipeX.current = ev.clientX; }} onPointerUp={(ev) => { if ((ev.target as HTMLElement).closest("button,input,select")) return; const dx = swipeX.current - ev.clientX; if (dx > 48) setSwipeId(e.id); else if (dx < -24) setSwipeId(0); else setOpenGram(openGram === e.id ? 0 : e.id); }}>
+                    <div key={e.id} className={`ct-swipe${swipeId === e.id ? " open" : ""}`} onPointerDown={(ev) => { if ((ev.target as HTMLElement).closest("button,input,select")) return; swipeX.current = ev.clientX; (ev.currentTarget as HTMLElement).setPointerCapture?.(ev.pointerId); }} onPointerUp={(ev) => { if ((ev.target as HTMLElement).closest("button,input,select")) return; const dx = swipeX.current - ev.clientX; if (dx > 48) setSwipeId(e.id); else if (dx < -24) setSwipeId(0); }}>
                     <div className={`ct-flog${hl.includes(e.id) ? " ct-hl" : ""}`} style={{ borderBottom: `1px solid ${th.border.subtle}`, color: th.text.secondary }}>
                       <span className="ct-fname" style={{ color: th.text.primary }}>{e.name}{mealEdit === m || openGram === e.id ? "" : e.grams ? ` ${e.grams}g` : ""}</span>
-                      {openGram === e.id && mealEdit !== m && (e.grams > 0 ? <input className="ct-mini" inputMode="decimal" aria-label={`克数 ${e.name}`} defaultValue={String(r0(e.grams))} key={`tap-${e.id}-${r0(e.grams)}`} onClick={(ev) => ev.stopPropagation()} onBlur={(ev: { target: { value: string } }) => { const n = parseFloat(ev.target.value); if (n > 0) patchLog(e.id, (x: Entry) => scaleEntryGrams(x, n)); }} /> : <input className="ct-mini" inputMode="decimal" aria-label={`热量 ${e.name}`} defaultValue={String(r0(e.k))} onClick={(ev) => ev.stopPropagation()} onBlur={(ev: { target: { value: string } }) => { const n = parseFloat(ev.target.value); if (n > 0) patchLog(e.id, (x: Entry) => scaleEntryKcal(x, n)); }} />)}
+                      {mealEdit !== m && e.grams > 0 && <button type="button" className="ct-gbtn" aria-expanded={openGram === e.id} aria-label={`克数 ${e.name}`} onClick={() => setOpenGram(openGram === e.id ? 0 : e.id)}>{r0(e.grams)}g</button>}
+                      {openGram === e.id && mealEdit !== m && <GramPad grams={e.grams || 100} onChange={(n: number) => patchLog(e.id, (x: Entry) => scaleEntryGrams(x, n))} />}
                       {mealEdit === m ? <Fragment>
                         <select aria-label={`餐次 ${e.name}`} value={e.meal} onChange={(ev: ChangeEvent<HTMLSelectElement>) => patchLog(e.id, (x: Entry) => ({ ...x, meal: ev.target.value }))} className="ct-mini">{MEALS.map((mm: string) => <option key={mm} value={mm}>{mm}</option>)}</select>
                         {e.grams > 0 ? <input className="ct-mini" type="number" inputMode="decimal" aria-label={`克数 ${e.name}`} defaultValue={String(r0(e.grams))} key={`${e.id}-g-${r0(e.grams)}`} onBlur={(ev: { target: { value: string } }) => patchLog(e.id, (x: Entry) => scaleEntryGrams(x, parseFloat(ev.target.value)))} /> : <input className="ct-mini" type="number" inputMode="decimal" aria-label={`热量 ${e.name}`} defaultValue={String(r0(e.k))} key={`${e.id}-k-${r0(e.k)}`} onBlur={(ev: { target: { value: string } }) => patchLog(e.id, (x: Entry) => scaleEntryKcal(x, parseFloat(ev.target.value)))} />}
@@ -2087,21 +2108,16 @@ export default function App() {
         <MacroBars title="蛋白" unit="g" color="#f0c85a" days={ana.days.map((d) => ({ label: `${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8))}`, sub: dayKindShort(d.kind), value: d.status === "未记录" ? null : r0(d.p), target: d.targetPMin }))} />
         <MacroBars title="碳水" unit="g" color="#e7b0e4" days={ana.days.map((d) => ({ label: `${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8))}`, sub: dayKindShort(d.kind), value: d.status === "未记录" ? null : r0(d.c), target: d.targetCMin }))} />
         <MacroBars title="脂肪" unit="g" color="#ffb086" days={ana.days.map((d) => ({ label: `${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8))}`, sub: dayKindShort(d.kind), value: d.status === "未记录" ? null : r0(d.f), target: d.targetF }))} />
-        <div className="ct-days">
-          {[...ana.days].reverse().map((d) => {
-            const wd = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][weekday(d.date)];
-            const cls = d.status === "超出" ? "over" : d.status === "未超标" ? "ok" : "none";
-            return <div key={d.date} className={`ct-day${d.date === date ? " on" : ""}`} data-testid={`day-${d.date}`} data-status={d.status}>
-              <div className="ct-day-top"><b>{`${Number(d.date.slice(5, 7))}月${Number(d.date.slice(8))}日 ${wd} · ${dayKindLabel(d.kind)}`}</b><span className={`ct-st ${cls}`}>{d.status}</span></div>
-              {d.status === "未记录" ? <p className="ct-note">没有饮食记录。不和目标比较，也不算未达标。</p> : <Fragment>
-                <div className="ct-day-k">{d.shownK}<small>kcal</small></div>
-                <p className="ct-note">{`目标 ${d.targetK} kcal · ${d.targetSource === "saved" ? "当天保存的目标" : "按当前参数重算"} · ${d.status === "超出" ? `超出 ${d.gap}` : `还剩 ${d.gap}`}`}</p>
-                <p className="ct-note">{`相对当天目标 ${d.adherence}%`}</p>
-                <p className="ct-note"><span className={d.p + 1e-6 < d.targetPMin ? "ct-must" : d.p > d.targetPMax ? "ct-soft" : "ct-done"}>{`蛋白 ${r0(d.p)}/${proteinBand(d.targetPMin, d.targetPMax)}g ${d.p + 1e-6 < d.targetPMin ? `还差 ${r0(d.targetPMin - d.p)}g 到下限` : d.p > d.targetPMax ? `略超 ${r0(d.p - d.targetPMax)}g` : "已吃够"}`}</span><span className={d.c + 1e-6 < d.targetCMin ? "ct-must" : d.c > d.targetCMax ? "ct-soft" : "ct-done"}>{` · 碳水 ${r0(d.c)}/${proteinBand(d.targetCMin, d.targetCMax)}g ${d.c + 1e-6 < d.targetCMin ? `还差 ${r0(d.targetCMin - d.c)}g 到最低` : d.c > d.targetCMax ? `略超 ${r0(d.c - d.targetCMax)}g` : "已吃够"}`}</span>{` · 脂肪 ${r0(d.f)}/${d.targetF}g 上限`}</p>
-              </Fragment>}
-            </div>;
-          })}
-        </div>
+        <DayBoard title={calMode === "week" ? `${Number(calDates[0].slice(5, 7))}月${Number(calDates[0].slice(8))}日 – ${Number(calDates[6].slice(8))}日` : `${Number(date.slice(5, 7))}月`} mode={calMode} blanks={calMode === "month" ? leadingBlanks(calDates[0]) : 0} selected={date} onMode={setCalMode} onPrev={() => setDate(calMode === "week" ? addDays(date, -7) : shiftMonth(date, -1))} onNext={() => setDate(calMode === "week" ? addDays(date, 7) : shiftMonth(date, 1))} onOpen={(iso) => { setDate(iso); setSheetDay(iso); }} days={calStats.days.map((d): CalCell => ({ date: d.date, status: d.status, kind: d.kind, mark: d.kind === "train" ? "高" : d.kind === "cardio" ? "中" : "低", part: weekPlan[weekday(d.date)]?.part ? partLabel(weekPlan[weekday(d.date)].part, weekPlan[weekday(d.date)].partName).slice(0, 2) : "" }))} />
+        {sheetDay && calStats.days.some((d) => d.date === sheetDay) && (() => { const d = calStats.days.find((x) => x.date === sheetDay)!; const wd = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][weekday(d.date)]; const cls = d.status === "超出" ? "over" : d.status === "未超标" ? "ok" : "none"; return <Sheet title={`${Number(d.date.slice(5, 7))}月${Number(d.date.slice(8))}日 ${wd}`} onClose={() => setSheetDay("")}>
+          <div className={`ct-day on`} data-status={d.status}><div className="ct-day-top"><b>{dayKindLabel(d.kind)}</b><span className={`ct-st ${cls}`}>{d.status}</span></div>
+          {d.status === "未记录" ? <p className="ct-note">没有饮食记录。不和目标比较，也不算未达标。</p> : <Fragment>
+            <div className="ct-day-k">{d.shownK}<small>kcal</small></div>
+            <p className="ct-note">{`目标 ${d.targetK} kcal · ${d.targetSource === "saved" ? "当天保存的目标" : "按当前参数重算"} · ${d.status === "超出" ? `超出 ${d.gap}` : `还剩 ${d.gap}`}`}</p>
+            <p className="ct-note">{`相对当天目标 ${d.adherence}%`}</p>
+            <p className="ct-note"><span className={d.p + 1e-6 < d.targetPMin ? "ct-must" : d.p > d.targetPMax ? "ct-soft" : "ct-done"}>{`蛋白 ${r0(d.p)}/${proteinBand(d.targetPMin, d.targetPMax)}g ${d.p + 1e-6 < d.targetPMin ? `还差 ${r0(d.targetPMin - d.p)}g 到下限` : d.p > d.targetPMax ? `略超 ${r0(d.p - d.targetPMax)}g` : "已吃够"}`}</span><span className={d.c + 1e-6 < d.targetCMin ? "ct-must" : d.c > d.targetCMax ? "ct-soft" : "ct-done"}>{` · 碳水 ${r0(d.c)}/${proteinBand(d.targetCMin, d.targetCMax)}g ${d.c + 1e-6 < d.targetCMin ? `还差 ${r0(d.targetCMin - d.c)}g 到最低` : d.c > d.targetCMax ? `略超 ${r0(d.c - d.targetCMax)}g` : "已吃够"}`}</span>{` · 脂肪 ${r0(d.f)}/${d.targetF}g 上限`}</p>
+          </Fragment>}</div>
+        </Sheet>; })()}
         <p className="ct-note">{loggedN ? `未记录 ${ana.unlogged} 天，不计入吃够天数和日均。` : "这 7 天还没有饮食记录。"}</p>
         </div>}
       </div></Fragment>
@@ -2109,7 +2125,7 @@ export default function App() {
 
       {tab === "trend" && sub === "plan" && (
       <Section heading="一周碳循环">
-        <div data-testid="week-plan">
+        <div data-testid="week-plan" className="ct-planrow">
         <Text>按星期一到星期日列出部位、类型和目标。部位会决定碳循环：腿日高碳，推和拉中高碳，有氧低碳，休息最低碳。改过类型之后以类型为准。某一天在今日页手动改过类型的，仍以那天为准。</Text>
         <details><summary style={{ cursor: "pointer", minHeight: 44, display: "flex", alignItems: "center" }}>碳循环规则</summary>
           <div className="ct-pgrid">{PARTS.map((part: TrainPart) => <label key={part} className="ct-pf"><span>{partLabel(part)}</span><select aria-label={`${partLabel(part)} 碳循环`} value={carbRules[part]} onChange={(ev: ChangeEvent<HTMLSelectElement>) => setCarbRules({ ...carbRules, [part]: ev.target.value as CarbTier })}><option value="high">高碳</option><option value="midhigh">中高碳</option><option value="low">低碳</option><option value="lowest">最低碳</option></select></label>)}</div>
@@ -2131,8 +2147,14 @@ export default function App() {
             return next;
           });
           const numField = (key: "kcal" | "pMin" | "pMax" | "cMin" | "cMax" | "f", label: string, placeholder: number) => <label className="ct-pf"><span>{label}</span><input aria-label={`${name} ${label}`} inputMode="decimal" defaultValue={String(slot[key] ?? placeholder)} key={`${wd}-${key}-${slot[key] ?? "d"}-${placeholder}`} onBlur={(ev: { target: { value: string } }) => { const raw = ev.target.value.trim(); const n = parseFloat(raw); setSlot({ [key]: raw && n >= 0 && r0(n) !== placeholder ? r0(n) : undefined }); }} /></label>;
-          return <div key={wd} className="ct-prow" data-testid={`plan-${wd}`}>
-            <div className="ct-prow-h"><b>{name}</b><span className={`ct-cycle ${shown.kind}`}>{caption}</span><button type="button" aria-label={`${name} 恢复默认`} onClick={() => setWeekPlan((P: WeekPlan) => { const next = { ...P }; delete next[wd]; return next; })}>恢复默认</button></div>
+          return <Fragment key={wd}>
+            <button type="button" className={`ct-pcell ${shown.kind}`} data-testid={`plan-${wd}`} onClick={() => setPlanWd(wd)}>
+              <b>{name.replace("周", "")}</b>
+              <span>{dayKindLabel(shown.kind)}</span>
+              <small>{shown.kcal} kcal</small>
+            </button>
+            {planWd === wd && <Sheet title={`${name} · ${caption}`} onClose={() => setPlanWd(null)}>
+            <div className="ct-prow-h"><button type="button" aria-label={`${name} 恢复默认`} onClick={() => setWeekPlan((P: WeekPlan) => { const next = { ...P }; delete next[wd]; return next; })}>恢复默认</button></div>
             <div className="ct-kinds" role="group" aria-label={`${name} 部位`}>{PARTS.map((part: TrainPart) => <button type="button" key={part} className={slot.part === part ? "on" : ""} aria-label={`部位${partLabel(part)}`} aria-pressed={slot.part === part} onClick={() => setSlot({ part: slot.part === part ? undefined : part, partName: part === "custom" ? slot.partName : undefined })}>{partLabel(part, part === "custom" ? slot.partName : undefined)}</button>)}</div>
             {slot.part === "custom" && <label className="ct-pf"><span>自定义部位</span><input aria-label={`${name} 自定义部位`} defaultValue={slot.partName || ""} key={`${wd}-part-${slot.partName || ""}`} onBlur={(ev: { target: { value: string } }) => setSlot({ partName: ev.target.value.trim().slice(0, 12) || undefined })} /></label>}
             <div className="ct-kinds" role="group" aria-label={`${name} 类型`}>{(["train", "cardio", "rest"] as DayKind[]).map((k) => <button type="button" key={k} className={`${k}${slot.kind === k ? " on" : ""}`} aria-pressed={slot.kind === k} onClick={() => setSlot(slot.kind === k ? { kind: undefined } : { kind: k })}>{dayKindShort(k)}</button>)}</div>
@@ -2145,7 +2167,8 @@ export default function App() {
               {numField("cMax", "碳水上限", base.cMax)}
               {numField("f", "脂肪", base.f)}
             </div>
-          </div>;
+            </Sheet>}
+          </Fragment>;
         })}
         </div>
       </Section>
@@ -2176,20 +2199,25 @@ export default function App() {
       </Section>
       )}
 
-      {((tab === "trend" && sub === "tips") || tab === "settings") && (
+      {((tab === "trend" && sub === "tips") || tab === "mine") && (
       <Fragment>
-      {tab === "settings" && <div className="ct-pagehead" style={{ alignItems: "center" }}><div style={{ display: "flex", alignItems: "center", gap: 10 }}><button type="button" onClick={() => setTab(prevTab)} aria-label="返回" style={{ minHeight: 36, padding: "6px 12px", borderRadius: 18, border: "none", background: "rgba(255,255,255,.08)", color: "#eee", fontSize: 15, cursor: "pointer" }}>‹ 返回</button><div><h1 className="ct-htitle" style={{ fontSize: 28 }}>设置</h1></div><SyncDot /></div></div>}
-      {tab === "settings" && <AccountSync />}
-      {tab === "settings" && <Section heading="提醒">
+      {tab === "mine" && <Section heading="个人资料">
+        <div className="ct-profile">
+          <label className="ct-ava-lg">{profile.avatar ? <img src={profile.avatar} alt="" /> : <span>{whoMark}</span>}<input type="file" accept="image/*" aria-label="头像" onChange={(ev: ChangeEvent<HTMLInputElement>) => { const file = ev.target.files?.[0]; ev.target.value = ""; if (!file) return; const url = URL.createObjectURL(file); const img = new Image(); img.onload = () => { const c = document.createElement("canvas"); c.width = 96; c.height = 96; c.getContext("2d")!.drawImage(img, 0, 0, 96, 96); setP("avatar")(c.toDataURL("image/jpeg", 0.8)); URL.revokeObjectURL(url); }; img.src = url; }} /></label>
+          <NI label="昵称" value={profile.nick || ""} onChange={setP("nick")} placeholder="怎么称呼你" />
+        </div>
+      </Section>}
+      {tab === "mine" && <AccountSync />}
+      {tab === "mine" && <Section heading="提醒">
         <Toggle label="打开时提醒" value={remindOn} onChange={setRemindOn} />
         <Text>打开今天页时，按当前时间在页面里留一条提示，比如还差多少蛋白。不弹窗。同一条每天只出现一次，点关闭就收起。</Text>
       </Section>}
-      {tab === "settings" && <Section heading="AI识别设置（智谱）">
-        <AiSettings flash={flash} />
+      {tab === "mine" && <Section heading="AI 服务">
+        <AiService flash={flash} />
       </Section>}
 
-      {tab === "settings" && <Section heading="数据备份">
-        <Text>不登录时数据只在本机。Safari 和主屏幕图标的存储可能不通，登录同一邮箱后会合并。智谱 Key 不会上传，也不在备份里。</Text>
+      {tab === "mine" && <Section heading="数据备份">
+        <Text>{requireLogin() ? "饮食和体重随账号同步。智谱 Key 不会上传，也不在备份里。" : "不登录时数据只在本机。Safari 和主屏幕图标的存储可能不通，登录同一邮箱后会合并。智谱 Key 不会上传，也不在备份里。"}</Text>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           <Btn label="导出备份（下载文件）" variant="primary" onClick={doExport} />
           <Btn label="复制备份文本" onClick={doCopy} />
@@ -2199,7 +2227,7 @@ export default function App() {
         <Btn label="从文本导入" onClick={() => doImport(bk)} />
       </Section>}
 
-      {tab === "trend" && sub === "tips" && <Section heading="个人参数与目标">
+      {tab === "mine" && <Section heading="身体与目标">
         <Grid columns={2} plain>
           <NI label="身高 cm" type="number" value={profile.h} onChange={setP("h")} />
           <NI label="体重 kg" type="number" value={profile.w} onChange={setP("w")} />
@@ -2234,7 +2262,7 @@ export default function App() {
         </Grid>
       </Section>}
 
-      {tab === "settings" && <Section heading="补剂与饮水建议">
+      {tab === "mine" && <Section heading="补剂与饮水建议">
         <Text>饮水目标、饮水按钮和补剂列表请在「今日」页「饮水 · 补剂」卡片点 ✎ 编辑。</Text>
         <Properties items={[
           { label: "一水肌酸", value: "每天3–5g（食物库默认5g，0热量），每天固定吃，不用区分训练日和休息日；随水或随餐吃都可以。体重短期上升1kg左右是水分，不是脂肪。" },
@@ -2288,11 +2316,11 @@ export default function App() {
       <div data-share-hide="1" style={{ height: "calc(120px + env(safe-area-inset-bottom) * 0.5)" }} aria-hidden="true" />
       {shot && <div className="ct-shot" data-share-hide="1" role="dialog" aria-label="长图预览"><img src={shot.url} alt="页面长图" /><p>长按图片可以保存到相册</p><div><a href={shot.url} download={shot.name}>下载</a><button type="button" onClick={() => { URL.revokeObjectURL(shot.url); setShot(null); }}>关闭</button></div></div>}
       {createPortal(<nav className="ct-tabbar">
-        <div className="ct-hump" aria-hidden="true" /><svg className="ct-hump-line" width="188" height="20" viewBox="0 0 188 20" aria-hidden="true"><path d="M0 19.5 C30 19.5 52 18 69.3 10.8 A35 35 0 0 1 118.7 10.8 C136 18 158 19.5 188 19.5" fill="none" stroke="rgba(255,255,255,.12)" strokeWidth="1" /></svg>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 64px 1fr", gap: 4, width: "100%", alignItems: "center" }}>
-          {[TABS[0], TABS[1], null, TABS[2]].map((t: { v: string; l: string } | null) => t === null ? <div key="fab" style={{ display: "flex", justifyContent: "center", alignItems: "center" }}><button type="button" className="ct-cfab" aria-label="添加食物" onClick={() => { setTab("add"); window.scrollTo(0, 0); }}><svg width="24" height="24" viewBox="0 0 30 30" aria-hidden="true"><path d="M15 4v22M4 15h22" stroke="#f6e7c1" strokeWidth="4.4" strokeLinecap="round" /></svg></button></div> : (
-            <button key={t.v} type="button" className={`ct-tab${tab === t.v ? " on" : ""}`} aria-label={t.v === "trend" ? "数据分析" : t.l} aria-current={tab === t.v ? "page" : undefined} onClick={() => { setTab(t.v); window.scrollTo(0, 0); }}><span className="ct-tab-i"><TabMark kind={t.v === "log" ? "today" : t.v === "train" ? "train" : "data"} /></span><span>{t.v === "trend" ? "数据" : t.l}</span></button>
-          ))}
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 56px 1fr 1fr", gap: 2, width: "100%", alignItems: "center" }}>
+          {([{ v: "log", l: "今日", kind: "today" }, { v: "train", l: "训练", kind: "train" }] as const).map((t) => <button key={t.v} type="button" className={`ct-tab${tab === t.v ? " on" : ""}`} aria-label={t.l} aria-current={tab === t.v ? "page" : undefined} onClick={() => { setTab(t.v); window.scrollTo(0, 0); }}><span className="ct-tab-i"><TabMark kind={t.kind} /></span><span>{t.l}</span></button>)}
+          <div style={{ display: "flex", justifyContent: "center" }}><button type="button" className="ct-cfab" aria-label="添加食物" onClick={() => { setTab("add"); window.scrollTo(0, 0); }}><svg width="24" height="24" viewBox="0 0 30 30" aria-hidden="true"><path d="M15 4v22M4 15h22" stroke="#f6e7c1" strokeWidth="4.4" strokeLinecap="round" /></svg></button></div>
+          <button type="button" className={`ct-tab${tab === "trend" ? " on" : ""}`} aria-label="数据分析" aria-current={tab === "trend" ? "page" : undefined} onClick={() => { setTab("trend"); window.scrollTo(0, 0); }}><span className="ct-tab-i"><TabMark kind="data" /></span><span>数据</span></button>
+          <button type="button" className={`ct-tab${tab === "mine" ? " on" : ""}`} aria-label="我的" aria-current={tab === "mine" ? "page" : undefined} onClick={() => { setTab("mine"); window.scrollTo(0, 0); }}><span className="ct-tab-i"><TabMark kind="today" /></span><span>我的</span></button>
         </div>
         </nav>, document.body)}
     </Page>
@@ -2300,31 +2328,6 @@ export default function App() {
 }
 
 
-
-
-function AiSettings({ flash }: { flash: (m: string) => void }) {
-  const [c, setC] = useState<AiCfg>(loadAi);
-  const [st, setSt] = useState<string>("");
-  const put = (k: keyof AiCfg, v: string) => setC((o: AiCfg) => ({ ...o, [k]: v }));
-  const saveC = () => { localStorage.setItem("fl_ai", JSON.stringify(c)); flash("已保存（仅存本机，不进入备份）"); };
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={{ color: "#8e8e93", fontSize: 13 }}>智谱 API Key（仅本机）</span><input type="password" autoComplete="off" value={c.key} placeholder="粘贴你的 API Key" onChange={(e: ChangeEvent<HTMLInputElement>) => put("key", e.target.value.trim())} style={{ minHeight: 44, width: "100%", boxSizing: "border-box", padding: "10px 12px", borderRadius: 10, border: "1px solid #34373c", background: "#0b0b0b", color: "#fff", fontSize: 16 }} /></label>
-      <NI label="接口地址" value={c.base} onChange={(v: string) => put("base", v)} />
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <NI label="文字模型" value={c.tm} onChange={(v: string) => put("tm", v)} />
-        <NI label="图片模型" value={c.vm} onChange={(v: string) => put("vm", v)} />
-      </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <Btn label="保存" variant="primary" onClick={saveC} />
-        <Btn label="测试连接" onClick={() => { const cfg = { ...c, key: c.key.trim() }; localStorage.setItem("fl_ai", JSON.stringify(cfg)); setSt(`正在连接 ${cfg.base || ""} ，模型 ${cfg.tm} …`); testZhipu(cfg).then((s) => setSt(s)).catch((e: Error) => setSt(e.message || "测试失败")); }} />
-        <Btn label="清除 Key" onClick={() => { const n = { ...c, key: "" }; setC(n); localStorage.setItem("fl_ai", JSON.stringify(n)); setSt(""); flash("已清除 Key"); }} />
-      </div>
-      {st && <p data-testid="ai-test-result" role="status" style={{ margin: 0, color: "#f6e7c1", fontSize: 14, lineHeight: 1.45 }}>{st}</p>}
-      <Text>Key 只保存在本机浏览器（fl_ai），导出备份不包含它。文字模型用免费的 glm-4.7-flash，拍照用免费的 glm-4.6v-flash。照片直接发给 open.bigmodel.cn，不经过别的服务器。</Text>
-    </div>
-  );
-}
 
 
 const CSS = `
@@ -2380,7 +2383,41 @@ button:active,.ct-row:active{transform:scale(.97);opacity:.85}
 .ct-tab{min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:none;background:transparent;color:rgba(246,231,214,.62);font-size:11px;font-weight:500;cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent;border-radius:22px;padding:4px 6px}.ct-tab-i{display:flex;line-height:0;opacity:.72}.ct-tab.on{color:#f6e7c1;font-weight:700;background:rgba(212,55,108,.34)}.ct-tab.on .ct-tab-i{opacity:1}.ct-tab-svg{display:block}
 .ct-tb{flex:none;width:44px;height:44px;border-radius:12px;border:1px solid rgba(227,179,76,.28);background:#24161c;color:#fff;font-size:18px;cursor:pointer;touch-action:manipulation}.ct-tb-del{border-color:#7a3040;background:#3a1822}
 .ct-tabbar::after{content:none;display:none}
-.ct-cfab{position:relative;left:auto;top:auto;transform:none;z-index:2;width:52px;height:52px;margin:0 auto;border-radius:26px;display:flex;align-items:center;justify-content:center;padding:0;border:1.5px solid #e3b34c;background:linear-gradient(145deg,#e85a86,#7a1d45);color:#f6e7c1;font-size:28px;font-weight:800;line-height:1;box-shadow:0 4px 16px rgba(212,55,108,.45);cursor:pointer;touch-action:manipulation}.ct-cfab:active{transform:scale(.94)}
+.ct-cfab{position:relative;left:auto;top:auto;transform:none;z-index:2;width:48px;height:48px;margin:0 auto;border-radius:24px;display:flex;align-items:center;justify-content:center;padding:0;border:1.5px solid #e3b34c;background:linear-gradient(145deg,#e85a86,#7a1d45);color:#f6e7c1;font-size:28px;font-weight:800;line-height:1;box-shadow:0 4px 16px rgba(212,55,108,.45);cursor:pointer;touch-action:manipulation}.ct-cfab:active{transform:scale(.94)}
+.ct-who{display:flex;align-items:center;gap:6px;min-height:36px;padding:2px 8px 2px 2px;border:none;border-radius:999px;background:rgba(255,255,255,.06);color:#f6e7c1;font-size:13px;cursor:pointer}
+.ct-ava,.ct-who img{width:32px;height:32px;border-radius:16px;object-fit:cover;display:inline-flex;align-items:center;justify-content:center;background:linear-gradient(145deg,#e85a86,#7a1d45);color:#fff;font-weight:700}
+.ct-profile{display:flex;align-items:center;gap:12px}
+.ct-ava-lg{position:relative;width:72px;height:72px;border-radius:36px;overflow:hidden;background:#24161c;display:flex;align-items:center;justify-content:center;color:#f6e7c1;font-size:28px;font-weight:700}
+.ct-ava-lg img{width:100%;height:100%;object-fit:cover}
+.ct-ava-lg input{position:absolute;inset:0;opacity:0}
+.ct-calbar{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.ct-calbar b{flex:1}
+.ct-calhead,.ct-cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.ct-calhead span{text-align:center;color:#a89496;font-size:11px}
+.ct-cell{min-height:58px;border-radius:12px;border:1px solid rgba(227,179,76,.16);background:#140c10;color:#f6e7c1;padding:4px 2px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10px}
+.ct-cell b{font-size:14px}
+.ct-cell small{color:#cbb6c0;line-height:1.1}
+.ct-cell i{display:block;width:70%;height:3px;border-radius:3px;background:#3a2830}
+.ct-cell.ok i{background:#3dcc7a}.ct-cell.over i{background:#ff5c6a}.ct-cell.on{outline:1px solid #e3b34c}
+.ct-planrow{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.ct-pcell{min-height:72px;border-radius:12px;border:1px solid rgba(227,179,76,.2);background:#140c10;color:#f6e7c1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;padding:4px}
+.ct-pcell small{color:#cbb6c0}
+.ct-sheet{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.5);display:flex;align-items:flex-end}
+.ct-sheet-card{width:100%;max-height:78vh;overflow:auto;background:#1c1218;border-radius:20px 20px 0 0;padding:16px 16px calc(28px + env(safe-area-inset-bottom));box-sizing:border-box}
+.ct-hero{display:grid;grid-template-columns:minmax(0,1fr) 168px minmax(0,1fr);align-items:center;gap:6px}
+.ct-hero svg{width:168px;height:168px;display:block}
+.ct-side{display:flex;flex-direction:column;gap:16px;min-width:0}
+.ct-side.right{align-items:flex-start;text-align:left}
+.ct-side:not(.right){align-items:flex-end;text-align:right}
+.ct-side span{display:block;color:#a89496;font-size:11px;letter-spacing:.06em}
+.ct-side b{display:block;color:#fff;font-size:22px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+.ct-side small{color:#cbb6c0;font-size:11px}
+.ct-mbars{display:flex;flex-direction:column;gap:8px;margin-top:6px}
+.ct-mbar div{display:flex;justify-content:space-between;align-items:baseline;color:#cbb6c0;font-size:12px}
+.ct-mbar b{color:#f6e7c1;font-weight:600;font-variant-numeric:tabular-nums}
+.ct-mbar i{display:block;height:4px;margin-top:4px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden}
+.ct-mbar i b{display:block;height:100%;border-radius:4px;transition:width 1s cubic-bezier(.2,.8,.2,1)}
+.ct-streak{margin:2px 0 0;text-align:center;color:#e3b34c;font-size:12px;letter-spacing:.04em}
 .ct-atoast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(78px + env(safe-area-inset-bottom)*0.5);z-index:70;display:flex;align-items:center;gap:12px;width:calc(100vw - 32px);max-width:420px;justify-content:space-between;box-sizing:border-box;padding:10px 10px 10px 16px;border-radius:14px;background:#2a1a22;border:1px solid rgba(227,179,76,.28);color:#fff;font-size:15px;box-shadow:0 8px 24px rgba(0,0,0,.5);animation:ctT .25s ease-out}.ct-atoast span{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ct-atoast button{flex:none;min-height:36px;padding:0 12px;border:none;border-radius:10px;background:rgba(227,179,76,.18);color:#e3b34c;font-size:15px;font-weight:700;cursor:pointer}
 @keyframes ctT{from{opacity:0;transform:translate(-50%,12px)}to{opacity:1;transform:translate(-50%,0)}}
 .ct-strip{position:sticky;top:env(safe-area-inset-top);z-index:30;background:#1a1016;border:1px solid rgba(227,179,76,.22);border-radius:14px;padding:8px 12px;font-size:13px;color:#f6efe8;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;gap:6px}
@@ -2584,57 +2621,57 @@ details summary::-webkit-details-marker{display:none}
 function ActRings({ tot, tg, streak }: { tot: { k: number; p: number; c: number; f: number }; tg: { kcal: number; p: number; pMin: number; pMax: number; c: number; cMin: number; cMax: number; f: number }; streak: number }) {
   const [on, setOn] = useState(false);
   useEffect(() => { const t = setTimeout(() => setOn(true), 30); return () => clearTimeout(t); }, []);
-  const VW = 330, VH = 196, OR = 88, W = 13, cx = 92, cy = 102, LX = 202;
-  const rows: [string, string, number, number, string, string, string][] = [
-    ["热量", "kcal", tot.k, tg.kcal, "#ff6b93", "#9b2348", "#d4376c"],
-    ["蛋白", "g", tot.p, tg.pMin, "#f0c85a", "#c4922a", "#e3b34c"],
-    ["碳水", "g", tot.c, tg.cMin, "#f0c4ea", "#b46ec0", "#e7b0e4"],
-    ["脂肪", "g", tot.f, tg.f, "#ffb086", "#d4784a", "#ffc4a2"]];
-    const over = tot.k > tg.kcal;
-    const RR = (i: number) => OR - W / 2 - i * (W + 2);
-  return <svg width="100%" viewBox={`0 0 ${VW} ${VH}`} style={{ display: "block", maxWidth: 420, margin: "0 auto" }} role="img" aria-label={`热量 ${Math.round(tot.k)}/${tg.kcal}，蛋白 ${Math.round(tot.p)}/${proteinBand(tg.pMin, tg.pMax)}g，碳水 ${Math.round(tot.c)}/${proteinBand(tg.cMin, tg.cMax)}g，脂肪 ${Math.round(tot.f)}/${tg.f}g`}>
-    <defs>
-      {rows.map((r, i) => <linearGradient key={i} id={`rg${i}`} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={r[5]} /><stop offset="1" stopColor={r[4]} /></linearGradient>)}
-      <filter id="rsh" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="0" stdDeviation="2.2" floodColor="#000" floodOpacity="0.75" /></filter>
-    </defs>
-    {rows.map((r, i) => {
-      const R = RR(i), C = 2 * Math.PI * R;
-      const p = on ? Math.max(0, r[2] / (r[3] || 1)) : 0, p1 = Math.min(1, p), p2 = Math.min(1, Math.max(0, p - 1));
-      const tr = "stroke-dashoffset 1.1s cubic-bezier(.2,.8,.2,1)";
-      const arc = (frac: number, extra: object = {}) => <circle cx={cx} cy={cy} r={R} fill="none" stroke={`url(#rg${i})`} strokeWidth={W} strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - frac)} style={{ transition: tr, opacity: frac > 0.001 ? 1 : 0 }} {...extra} />;
-      return <g key={i} transform={`rotate(-90 ${cx} ${cy})`}>
-        <circle cx={cx} cy={cy} r={R} fill="none" stroke={r[6]} strokeOpacity={0.2} strokeWidth={W} />
-        {arc(p1)}
-        {p2 > 0 && arc(p2, { filter: "url(#rsh)" })}
-      </g>;
-    })}
-    {rows.map((r, i) => {
-      const sy = cy - RR(i), ly = 12 + i * 21, pc = Math.round(r[2] / (r[3] || 1) * 100);
-      const cap = i === 1 ? tg.pMax : i === 2 ? tg.cMax : r[3];
-      const banded = i === 1 || i === 2;
-      const gentle = banded && r[2] > cap;
-      const ov = banded ? gentle : r[2] > r[3];
-      const mark = i === 1 ? proteinBand(tg.pMin, tg.pMax) : i === 2 ? proteinBand(tg.cMin, tg.cMax) : String(r[3]);
-      return <g key={`l${i}`}>
-        <path d={`M ${cx} ${sy} L ${cx + 14} ${sy} C ${cx + 40} ${sy} ${LX - 34} ${ly} ${LX - 6} ${ly}`} fill="none" stroke={r[4]} strokeWidth={1.3} strokeLinecap="round" />
-        <circle cx={cx} cy={sy} r={2.4} fill="#fff" />
-        <text x={LX} y={ly} dominantBaseline="central" fontSize={banded ? 10.5 : 11.5} style={{ fontVariantNumeric: "tabular-nums" }}>
-          <tspan fill="rgba(255,255,255,.7)">{r[0]}</tspan>
-          <tspan dx={4} fill="#fff" fontWeight={700}>{`${Math.round(r[2])}/${mark}${r[1] === "g" ? "g" : ""}`}</tspan>
-          <tspan dx={4} fill={gentle ? "#e3b34c" : ov ? "#ff5c6a" : r[4]} fontWeight={800}>{`${pc}%${ov && !gentle ? "↑" : ""}`}</tspan>
-        </text>
-      </g>;
-    })}
-    <text data-testid="left" x={cx} y={cy - 4} textAnchor="middle" dominantBaseline="central" fontSize={24} fontWeight={800} fill={over ? "#ff5c6a" : "#fff"} style={{ fontVariantNumeric: "tabular-nums" }}>{Math.round(Math.abs(tg.kcal - tot.k))}</text>
-    <text x={cx} y={cy + 15} textAnchor="middle" dominantBaseline="central" fontSize={10} fill={over ? "#ff5c6a" : "rgba(255,255,255,.72)"}>{over ? "超出 kcal" : "还可以吃"}</text>
-    {streak > 0 && (() => {
-      const left = LX, top = 90, bw = 118, bh = 30, bx = (left + VW) / 2 - bw / 2, by = (top + VH) / 2 - bh / 2;
-      return <g>
-        <text x={bx + bw / 2} y={by + bh / 2} textAnchor="middle" dominantBaseline="central" fill="#e3b34c" style={{ fontVariantNumeric: "tabular-nums" }}>
-          <tspan fontSize={15} fontWeight={700}>{`达标 ${streak} 天`}</tspan>
-          <tspan dx={3} fontSize={18}>🔥</tspan>
-        </text>
-      </g>;
-    })()}
-  </svg>;
+  const S = 168, OR = 70, W = 8, cx = 84, cy = 84;
+  const rows: [string, number, number, number, string, string, string][] = [
+    ["热量", tot.k, tg.kcal, tg.kcal, "#ff6b93", "#9b2348", "#d4376c"],
+    ["蛋白", tot.p, tg.pMin, tg.pMax, "#f0c85a", "#c4922a", "#e3b34c"],
+    ["碳水", tot.c, tg.cMin, tg.cMax, "#f0c4ea", "#b46ec0", "#e7b0e4"],
+    ["脂肪", tot.f, tg.f, tg.f, "#ffb086", "#d4784a", "#ffc4a2"]];
+  const over = tot.k > tg.kcal;
+  const leftK = Math.round(Math.abs(tg.kcal - tot.k));
+  const RR = (i: number) => OR - W / 2 - i * (W + 3);
+  const bars = [
+    { name: "蛋白", now: tot.p, goal: tg.pMin, cap: tg.pMax, mark: proteinBand(tg.pMin, tg.pMax), color: "#e3b34c" },
+    { name: "碳水", now: tot.c, goal: tg.cMin, cap: tg.cMax, mark: proteinBand(tg.cMin, tg.cMax), color: "#e7b0e4" },
+    { name: "脂肪", now: tot.f, goal: tg.f, cap: tg.f, mark: String(tg.f), color: "#ffb086" },
+  ];
+  return <div className="ct-hero-wrap">
+    <div className="ct-hero">
+      <div className="ct-side">
+        <div><span>已摄入</span><b>{Math.round(tot.k)}</b><small>kcal</small></div>
+        <div><span>目标</span><b>{tg.kcal}</b><small>kcal</small></div>
+      </div>
+      <svg viewBox={`0 0 ${S} ${S}`} role="img" aria-label={`热量 ${Math.round(tot.k)}/${tg.kcal}，蛋白 ${Math.round(tot.p)}/${proteinBand(tg.pMin, tg.pMax)}g，碳水 ${Math.round(tot.c)}/${proteinBand(tg.cMin, tg.cMax)}g，脂肪 ${Math.round(tot.f)}/${tg.f}g`}>
+        <defs>
+          {rows.map((r, i) => <linearGradient key={i} id={`rg${i}`} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={r[5]} /><stop offset="1" stopColor={r[4]} /></linearGradient>)}
+        </defs>
+        {rows.map((r, i) => {
+          const R = RR(i), C = 2 * Math.PI * R;
+          const p = on ? Math.max(0, r[1] / (r[2] || 1)) : 0;
+          const frac = Math.min(1, p);
+          return <g key={i} transform={`rotate(-90 ${cx} ${cy})`}>
+            <circle cx={cx} cy={cy} r={R} fill="none" stroke={r[6]} strokeOpacity={0.18} strokeWidth={W} />
+            <circle cx={cx} cy={cy} r={R} fill="none" stroke={`url(#rg${i})`} strokeWidth={W} strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - frac)} style={{ transition: "stroke-dashoffset 1.1s cubic-bezier(.2,.8,.2,1)" }} />
+          </g>;
+        })}
+        <text data-testid="left" x={cx} y={cy - 6} textAnchor="middle" dominantBaseline="central" fontSize={28} fontWeight={800} fill={over ? "#ff5c6a" : "#fff"} style={{ fontVariantNumeric: "tabular-nums" }}>{leftK}</text>
+        <text x={cx} y={cy + 16} textAnchor="middle" dominantBaseline="central" fontSize={11} fill={over ? "#ff5c6a" : "rgba(255,255,255,.62)"}>{over ? "超出" : "还可以吃"}</text>
+      </svg>
+      <div className="ct-side right">
+        <div><span>{over ? "超出" : "剩余"}</span><b>{leftK}</b><small>kcal</small></div>
+        <div><span>蛋白</span><b>{Math.round(tot.p)}</b><small>{`/${proteinBand(tg.pMin, tg.pMax)} g`}</small></div>
+      </div>
+    </div>
+    <div className="ct-mbars" aria-label="宏量">
+      {bars.map((bar) => {
+        const pct = Math.min(100, Math.round(bar.now / (bar.goal || 1) * 100));
+        const soft = bar.now > bar.cap;
+        return <div key={bar.name} className="ct-mbar">
+          <div><span>{bar.name}</span><b>{`${Math.round(bar.now)}/${bar.mark}g`}</b></div>
+          <i><b style={{ width: `${on ? pct : 0}%`, background: soft ? "#e3b34c" : bar.color }} /></i>
+        </div>;
+      })}
+    </div>
+    {streak > 0 && <p className="ct-streak">{`达标 ${streak} 天`}</p>}
+  </div>;
 }

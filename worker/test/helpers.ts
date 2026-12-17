@@ -1,16 +1,25 @@
 import { env } from "cloudflare:workers";
 import sql from "../migrations/0001_init.sql?raw";
 import barcodes from "../migrations/0002_barcodes.sql?raw";
+import refresh from "../migrations/0003_refresh.sql?raw";
+import qwen from "../migrations/0004_qwen.sql?raw";
 import type { Mailer, OutboundMail } from "../src/channel";
 import { handle, type HandleDeps } from "../src/index";
 
 export async function resetDb(): Promise<void> {
-  const statements = `${sql}\n${barcodes}`
+  const statements = `${sql}\n${barcodes}\n${refresh}\n${qwen}`
     .replace(/--[^\n]*/g, "")
     .split(";")
     .map((part) => part.trim())
     .filter(Boolean);
-  for (const statement of statements) await env.DB.prepare(statement).run();
+  for (const statement of statements) {
+    try {
+      await env.DB.prepare(statement).run();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/duplicate column/i.test(message)) throw error;
+    }
+  }
   await env.DB.batch([
     env.DB.prepare("DELETE FROM sync_items"),
     env.DB.prepare("DELETE FROM sessions"),
@@ -19,6 +28,9 @@ export async function resetDb(): Promise<void> {
     env.DB.prepare("DELETE FROM users"),
     env.DB.prepare("DELETE FROM barcodes"),
     env.DB.prepare("DELETE FROM barcode_events"),
+    env.DB.prepare("DELETE FROM qwen_hits"),
+    env.DB.prepare("DELETE FROM qwen_pending"),
+    env.DB.prepare("DELETE FROM qwen_links"),
   ]);
 }
 

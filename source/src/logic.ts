@@ -3,6 +3,8 @@ export type Food = { n: string; k: number; p: number; c: number; f: number; g: n
 export type Entry = { id: number; meal: string; name: string; grams: number; k: number; p: number; c: number; f: number; qty?: number };
 export type Profile = {
   h: string; w: string; age: string; bf: string; act: string; def: string; wt?: string;
+  nick?: string;
+  avatar?: string;
   bmr?: string;
   tk?: string; tp?: string; tc?: string; tf?: string;
   rk?: string; rp?: string; rc?: string; rf?: string;

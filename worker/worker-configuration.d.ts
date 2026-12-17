@@ -5,6 +5,8 @@ interface __BaseEnv_Env {
 	DB: D1Database;
 	AUTH_PEPPER: string;
 	RESEND_API_KEY: string;
+	QWEN_TOKEN_KEY: string;
+	ADMIN_EMAILS: string;
 }
 declare namespace Cloudflare {
 	interface GlobalProps {
@@ -17,7 +19,7 @@ type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };
 declare namespace NodeJS {
-	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "AUTH_PEPPER" | "RESEND_API_KEY">> {}
+	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "AUTH_PEPPER" | "RESEND_API_KEY" | "QWEN_TOKEN_KEY" | "ADMIN_EMAILS">> {}
 }
 declare module "*.txt" {
 	const value: string;

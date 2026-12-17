@@ -50,7 +50,7 @@ describe("v46 whey defaults and my foods", () => {
 
   it("says a scoop is 30g of powder", () => {
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "我的" }));
     expect(screen.getByText(/1勺=30g粉，118kcal、蛋白23.7g、碳水1.7g、脂肪1.7g/)).toBeTruthy();
     expect(screen.queryByText(/约40g粉/)).toBeNull();
     expect(screen.queryByText(/约38g/)).toBeNull();

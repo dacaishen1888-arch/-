@@ -9,5 +9,9 @@ export default defineConfig({
   base: "./",
   plugins: [react(), viteSingleFile()],
   resolve: { alias: { "grok/canvas": path.join(root, "src/canvas.tsx") } },
-  test: { environment: "happy-dom", include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"] },
+  test: {
+    environment: "happy-dom",
+    include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
+    env: { VITE_REQUIRE_LOGIN: "0" },
+  },
 });
