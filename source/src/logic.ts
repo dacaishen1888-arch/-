@@ -477,7 +477,7 @@ export function todayAnalysis(tot: Macros, tg: TodayTargets, train: boolean, hou
   return { lines, summary, advice };
 }
 
-export type ReminderId = "pre-carb" | "post-train" | "evening-protein" | "fat-over";
+export type ReminderId = "pre-carb" | "post-train" | "evening-protein" | "fat-over" | "protein-gap" | "carb-gap";
 export type Reminder = { id: ReminderId; text: string };
 
 export function shanghaiClock(now: Date): { h: number; m: number } {
@@ -491,7 +491,11 @@ export function dueReminders(input: { h: number; m: number; train: boolean; meal
   const mins = input.h * 60 + input.m;
   const out: Reminder[] = [];
   if (input.tot.f > input.tg.f) out.push({ id: "fat-over", text: "脂肪已经超了，后面控油。" });
-  if (mins >= 19 * 60 && input.tg.p - input.tot.p >= 30) out.push({ id: "evening-protein", text: "晚上了，蛋白还差不少，补一份蛋白或乳清。" });
+  const proteinLeft = r0(input.tg.pMin - input.tot.p);
+  const carbLeft = r0(input.tg.cMin - input.tot.c);
+  if (mins >= 19 * 60 && proteinLeft >= 30) out.push({ id: "evening-protein", text: `还差蛋白 ${proteinLeft} g，补一份蛋白或乳清。` });
+  else if (mins >= 12 * 60 && proteinLeft >= 15) out.push({ id: "protein-gap", text: `还差蛋白 ${proteinLeft} g` });
+  if (input.train && mins >= 14 * 60 && carbLeft >= 30) out.push({ id: "carb-gap", text: `还差碳水 ${carbLeft} g` });
   if (input.train && mins >= 10 * 60 + 20 && !input.meals.includes("训练后")) out.push({ id: "post-train", text: "训练后还没记，补蛋白和碳水。" });
   if (input.train && mins >= 5 * 60 && mins < 10 * 60 + 20 && (input.breakfastCarbs == null || input.breakfastCarbs < 40)) out.push({ id: "pre-carb", text: "训练前先吃碳水，大约 40–60g。" });
   return out;

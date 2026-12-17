@@ -14,6 +14,7 @@ import { cycleCaption, leanMass, parseCarbRules, partLabel, tierOf, PARTS, type 
 import { parseLifts, type Lift } from "./train";
 import { TrainPanel } from "./trainUi";
 import { chainFoods } from "./chainFoods";
+import { HIT_RULE, adherenceStreak, weekSummary } from "./habit";
 
 type SuppItem = { n: string; dose: string; k: number; p: number; c: number; f: number };
 const DEF_SUPP: SuppItem[] = [{ n: "乳清蛋白", dose: WHEY_DOSE, ...WHEY_SCOOP }, { n: "肌酸 5g", dose: "", k: 0, p: 0, c: 0, f: 0 }, { n: "锌镁片", dose: "", k: 0, p: 0, c: 0, f: 0 }];
@@ -1391,7 +1392,6 @@ export default function App() {
   nudgeRef.current = { log, profile, today, remindOn, dayKinds, weekPlan, carbRules };
   useEffect(() => {
     if (!remindOn) { setNudge(null); return; }
-    let timer = 0;
     const run = () => {
       const cur = nudgeRef.current;
       if (!cur.remindOn) return;
@@ -1410,13 +1410,11 @@ export default function App() {
       if (!next) return;
       markReminderSeen(day, next.id, localStorage);
       setNudge(next);
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => setNudge(null), 6000);
     };
     run();
     const onVis = () => { if (document.visibilityState === "visible") run(); };
     document.addEventListener("visibilitychange", onVis);
-    return () => { document.removeEventListener("visibilitychange", onVis); window.clearTimeout(timer); };
+    return () => { document.removeEventListener("visibilitychange", onVis); };
   }, [remindOn]);
   useEffect(() => {
     const json = <T,>(v: string | null, d: T): T => { if (v == null || v === "") return d; try { return JSON.parse(v) as T; } catch { return d; } };
@@ -1619,6 +1617,8 @@ export default function App() {
   const [savedTargets, setSavedTargets] = useState<Record<string, Partial<SavedDayTarget>>>(() => load<Record<string, Partial<SavedDayTarget>>>("fl_day_targets", {}));
   const ana = useMemo(() => analyzeWindow(log, date, profile, savedTargets, dayKinds, weekPlan, carbRules), [log, date, profile, savedTargets, dayKinds, weekPlan, carbRules]);
   const streak = streakCount(log, today);
+  const hitStreak = useMemo(() => adherenceStreak(log, today, profile, savedTargets, dayKinds, weekPlan, carbRules), [log, today, profile, savedTargets, dayKinds, weekPlan, carbRules]);
+  const summary = useMemo(() => weekSummary(log, lifts, body, profile, date, today, savedTargets, dayKinds, weekPlan, carbRules), [log, lifts, body, profile, date, today, savedTargets, dayKinds, weekPlan, carbRules]);
   const bodyW = body.filter((b: Body) => b.w > 0).slice(-30), bodyWa = body.filter((b: Body) => b.waist > 0).slice(-30);
   const maW = movingAverage(bodyW.map((b: Body) => ({ date: b.date, value: b.w }))).map((b) => ({ date: b.date, w: b.value, waist: 0 }));
   const maWa = movingAverage(bodyWa.map((b: Body) => ({ date: b.date, value: b.waist }))).map((b) => ({ date: b.date, w: 0, waist: b.value }));
@@ -1755,25 +1755,26 @@ export default function App() {
     </div>
   );
   const loggedN = ana.logged.length;
-  const shareShot = async () => {
-    const root = document.querySelector("[data-ct-page]");
+  const shareNode = async (root: Element | null, caption: string, filename: string) => {
     if (!(root instanceof HTMLElement)) return;
     try {
-      const blob = await capturePage(root, `${date} · 我的卡路里`);
-      const name = `我的卡路里-${date}.png`;
-      const mode = await deliverShot(blob, name);
-      if (mode === "preview") setShot({ url: URL.createObjectURL(blob), name });
+      const blob = await capturePage(root, caption);
+      const mode = await deliverShot(blob, filename);
+      if (mode === "preview") setShot({ url: URL.createObjectURL(blob), name: filename });
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       flash("生成图片失败");
     }
   };
+  const shareShot = () => shareNode(document.querySelector("[data-ct-page]"), `${date} · 我的卡路里`, `我的卡路里-${date}.png`);
+  const shareWeek = () => shareNode(document.querySelector("[data-week-card]"), `${summary.monday} 这一周 · 我的卡路里`, `我的卡路里-周总结-${summary.monday}.png`);
   const shareIcon = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12" /><path d="M7 8l5-5 5 5" /><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" /></svg>;
   return (
     <Page action={tab !== "settings" ? <span style={{ display: "flex", gap: 8, alignItems: "center" }}><SyncDot />{(tab === "log" || tab === "trend" || tab === "train") && <button type="button" className="ct-gear" data-share-hide="1" aria-label="分享长图" onClick={shareShot}>{shareIcon}</button>}<button className="ct-gear" aria-label="设置" onClick={() => { setPrevTab(tab === "add" ? "log" : tab); setTab("settings"); window.scrollTo(0, 0); }}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg></button></span> : undefined} title={tab === "log" ? "今日" : tab === "train" ? "训练" : tab === "trend" ? "数据分析" : tab === "add" ? "添加" : "设置"} summary=" " width="column" lang="zh-Hans">
       <style>{CSS}</style>
       <div className="ct-stack">
       {tab === "log" && <p className="ct-hsub" style={{ marginTop: -4 }}>{`${date} · ${typeText}${dayKinds[date] ? " · 手动" : ""}`}</p>}
+      {tab === "log" && nudge && <div className="ct-nudge" role="status" data-testid="nudge"><span>{nudge.text}</span><button type="button" aria-label="关闭提醒" onClick={() => setNudge(null)}>关闭</button></div>}
       {tab === "train" && <p className="ct-hsub" style={{ marginTop: -4 }}>{`${date} · ${slotNow?.part ? partLabel(slotNow.part, slotNow.partName) : "按星期训练"}`}</p>}
       {tab === "trend" && <p className="ct-hsub" style={{ marginTop: -4 }}>{`截至 ${date} · 上海日历`}</p>}
       {(tab === "log" || tab === "trend" || tab === "add" || tab === "train") && dateBar}
@@ -1781,7 +1782,7 @@ export default function App() {
           <div className="ct-chead"><h2 className="ct-ctitle">今日圆环</h2><span className={`ct-cycle ${kind}`} data-testid="day-type" data-kind={kind} data-manual={dayKinds[date] ? "1" : "0"}>{`${typeText}${dayKinds[date] ? "·手动" : ""}`}</span></div>
           <div className="ct-kinds" role="group" aria-label="今日类型">{(["train", "cardio", "rest"] as DayKind[]).map((k) => <button type="button" key={k} className={`${k}${kind === k ? " on" : ""}`} aria-pressed={kind === k} onClick={() => pickKind(k)}>{dayKindLabel(k)}</button>)}</div>
           {kind === "train" && weekday(date) === 3 && <p className="ct-leg" data-testid="leg-note">{`周三练腿，碳水可以靠上限 ${tg.cMax}g，热量仍是训练日。`}</p>}
-          <ActRings tot={tot} tg={tg} streak={streak} />
+          <ActRings tot={tot} tg={tg} streak={hitStreak} />
         </div>}
       {tab === "log" && <div className="ct-card ct-ana" data-testid="today-analysis">
           <div className="ct-chead"><h2 className="ct-ctitle">今日分析</h2><span className="ct-ana-side"><WhyTip lines={carbWhy(tg, kind)} /><span className={`ct-cycle ${kind}`}>{dayKindLabel(kind)}</span></span></div>
@@ -1980,6 +1981,18 @@ export default function App() {
       {tab === "trend" && <div className="ct-seg"><Segmented options={[{ value: "ana", label: "📈 分析" }, { value: "plan", label: "🗓 计划" }, { value: "body", label: "⚖️ 体重" }, { value: "tips", label: "💡 建议" }]} value={sub} onChange={(v: string) => { setSub(v); window.scrollTo(0, 0); }} /></div>}
       {tab === "trend" && sub === "ana" && (
       <Fragment>
+      <div className="ct-card" data-testid="week-card" data-week-card="1">
+        <div className="ct-chead"><h2 className="ct-ctitle">本周总结</h2><button type="button" data-share-hide="1" onClick={shareWeek}>分享这张卡片</button></div>
+        <p className="ct-note" data-testid="hit-rule">{HIT_RULE}</p>
+        <div className="ct-metrics">
+          <div className="ct-metric"><span>达标天数</span><b>{summary.hitDays}<small style={{ fontSize: 14, color: "#8e8e93" }}>{`/${summary.loggedDays || 0}`}</small></b></div>
+          <div className="ct-metric"><span>平均蛋白</span><b>{summary.loggedDays ? summary.avgProtein : "—"}<small style={{ fontSize: 14, color: "#8e8e93" }}> g</small></b></div>
+          <div className="ct-metric"><span>体重</span><b>{summary.weightDelta == null ? "—" : `${summary.weightDelta > 0 ? "+" : ""}${summary.weightDelta}`}<small style={{ fontSize: 14, color: "#8e8e93" }}> kg</small></b></div>
+          <div className="ct-metric"><span>腰围</span><b>{summary.waistDelta == null ? "—" : `${summary.waistDelta > 0 ? "+" : ""}${summary.waistDelta}`}<small style={{ fontSize: 14, color: "#8e8e93" }}> cm</small></b></div>
+          <div className="ct-metric"><span>训练</span><b>{summary.sessions}<small style={{ fontSize: 14, color: "#8e8e93" }}> 次</small></b></div>
+          <div className="ct-metric"><span>连续</span><b>{hitStreak}<small style={{ fontSize: 14, color: "#8e8e93" }}>{` 达标 / ${streak} 记录`}</small></b></div>
+        </div>
+      </div>
       <div className="ct-card" data-testid="adapt-card">
         <div className="ct-chead"><h2 className="ct-ctitle">自动调目标</h2><span className="ct-cycle">{weekday(today) === 1 ? "本周一" : "每周一复查"}</span></div>
         <p className="ct-note">{weekday(today) === 1 ? "今天是周一。下面这一句是按平滑体重和实际摄入反推的，点应用才会改碳循环。" : "今天不是周一。数字按最新记录现算，建议每周一再看一次。点应用才会改。"}</p>
@@ -2108,7 +2121,7 @@ export default function App() {
       {tab === "settings" && <AccountSync />}
       {tab === "settings" && <Section heading="提醒">
         <Toggle label="打开时提醒" value={remindOn} onChange={setRemindOn} />
-        <Text>回到前台时，按当前时间和今天的进度轻提醒一次。同一条每天只出现一次，大约 6 秒后消失。</Text>
+        <Text>打开今天页时，按当前时间在页面里留一条提示，比如还差多少蛋白。不弹窗。同一条每天只出现一次，点关闭就收起。</Text>
       </Section>}
       {tab === "settings" && <Section heading="AI识别设置（智谱）">
         <AiSettings flash={flash} />
@@ -2209,7 +2222,6 @@ export default function App() {
       </Fragment>
       )}
       </div>
-      {nudge && !aT && <div className="ct-nudge" role="status" data-testid="nudge"><span>{nudge.text}</span><button type="button" aria-label="关闭提醒" onClick={() => setNudge(null)}>关闭</button></div>}
       {mineUndo ? <div key={mineUndo.n} className="ct-atoast" role="status" aria-live="polite" data-testid="mine-undo"><span>{`已删除 ${mineUndo.food.n}`}</span><button type="button" onClick={undoMyFood}>撤销</button></div> : aT ? <div key={aT.n} className="ct-atoast" role="status" aria-live="polite"><span>{aT.t}</span><button type="button" onClick={undoAT}>撤销</button></div> : null}
       {msg && !aT && !mineUndo && <div style={{ position: "fixed", left: "50%", transform: "translateX(-50%)", bottom: "calc(120px + env(safe-area-inset-bottom) * 0.5)", zIndex: 60, background: "#1f1f1f", color: "#fff", border: "1px solid #34373c", padding: "10px 16px", borderRadius: 12, fontSize: 15 }}>{msg}</div>}
       <div data-share-hide="1" style={{ height: "calc(120px + env(safe-area-inset-bottom) * 0.5)" }} aria-hidden="true" />
@@ -2430,7 +2442,7 @@ select.ct-mini{width:88px}
 .ct-fatleft.ok{color:#f0d7a8}
 .ct-fatleft.low{color:#e3b34c}
 .ct-fatleft.over{color:#ff5c6a}
-.ct-nudge{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(86px + env(safe-area-inset-bottom)*0.5);z-index:65;display:flex;align-items:center;gap:12px;width:calc(100vw - 32px);max-width:420px;justify-content:space-between;box-sizing:border-box;padding:12px 12px 12px 16px;border-radius:16px;background:#2a1a22;border:1px solid rgba(227,179,76,.28);color:#fff;font-size:15px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.ct-nudge{display:flex;align-items:center;gap:12px;justify-content:space-between;box-sizing:border-box;padding:12px 14px;border-radius:16px;background:#2a1a22;border:1px solid rgba(227,179,76,.28);color:#fff;font-size:15px}
 .ct-nudge span{flex:1 1 auto;min-width:0;line-height:1.4}
 .ct-nudge button{flex:none;min-height:36px;padding:0 12px;border:none;border-radius:10px;background:rgba(255,255,255,.1);color:#fff;font-size:14px;font-weight:700}
 .ct-st{flex:none;font-size:12px;font-weight:700;border-radius:999px;padding:3px 8px}
@@ -2539,7 +2551,7 @@ function ActRings({ tot, tg, streak }: { tot: { k: number; p: number; c: number;
       const left = LX, top = 90, bw = 118, bh = 30, bx = (left + VW) / 2 - bw / 2, by = (top + VH) / 2 - bh / 2;
       return <g>
         <text x={bx + bw / 2} y={by + bh / 2} textAnchor="middle" dominantBaseline="central" fill="#e3b34c" style={{ fontVariantNumeric: "tabular-nums" }}>
-          <tspan fontSize={15} fontWeight={700}>{`连续 ${streak} 天`}</tspan>
+          <tspan fontSize={15} fontWeight={700}>{`达标 ${streak} 天`}</tspan>
           <tspan dx={3} fontSize={18}>🔥</tspan>
         </text>
       </g>;
