@@ -117,6 +117,11 @@ function edit1(a: string, b: string): boolean {
   return true;
 }
 
+function bareDish(s: string): string {
+  const noNote = s.replace(/[（(][^）)]*[）)]/g, "").replace(/\[[^\]]*\]/g, "");
+  return normKey(noNote).replace(/\d+(?:\.\d+)?(?:g|克|ml|毫升)$/i, "");
+}
+
 function keysOf(name: string, aliases: string[] = []): string[] {
   const out = new Set<string>();
   const add = (s: string) => {
@@ -125,6 +130,7 @@ function keysOf(name: string, aliases: string[] = []): string[] {
   };
   add(name);
   add(name.replace(/[（(].*?[）)]/g, "").replace(/\[[^\]]*\]/g, ""));
+  add(bareDish(name));
   for (const part of name.split(/[（()）\[\]【】,，、]/)) add(part);
   aliases.forEach(add);
   for (const a of aliases) if (a.length === 1) out.add(a);
@@ -488,36 +494,6 @@ function peelMealTotals(text: string): { body: string; totals: MealTotals | null
   return { body: text.slice(0, trail.index).trim(), totals };
 }
 
-function sharesOf(total: number, weights: number[]): number[] {
-  const sum = weights.reduce((a, b) => a + b, 0);
-  if (!(sum > 0)) return weights.map(() => 0);
-  const tenths = Math.round(total * 10);
-  const raw = weights.map((w) => (tenths * w) / sum);
-  const base = raw.map((n) => Math.floor(n));
-  let left = tenths - base.reduce((a, b) => a + b, 0);
-  const order = raw.map((n, i) => ({ i, frac: n - Math.floor(n) })).sort((a, b) => b.frac - a.frac || a.i - b.i);
-  for (let k = 0; k < left; k++) base[order[k % order.length].i] += 1;
-  return base.map((n) => n / 10);
-}
-
-function applyMealTotals(foods: MealFood[], totals: MealTotals): MealFood[] {
-  const weights = foods.map((f) => (f.grams > 0 ? f.grams : 1));
-  const kcal = totals.kcal != null ? sharesOf(totals.kcal, weights) : null;
-  const protein = totals.protein != null ? sharesOf(totals.protein, weights) : null;
-  const fat = totals.fat != null ? sharesOf(totals.fat, weights) : null;
-  const carbs = totals.carbs != null ? sharesOf(totals.carbs, weights) : null;
-  return foods.map((f, i) => ({
-    ...f,
-    kcal: kcal ? kcal[i] : f.kcal,
-    protein: protein ? protein[i] : f.protein,
-    fat: fat ? fat[i] : f.fat,
-    carbs: carbs ? carbs[i] : f.carbs,
-    userMacros: true,
-    missing: false,
-    candidates: undefined,
-  }));
-}
-
 export function parseMealLog(input: string, library?: readonly Food[]): MealLog {
   const text = fixTypos(String(input || "")).replace(/\u3000/g, " ").trim();
   const empty = (kind: MealLog["kind"]): MealLog => ({ kind, foods: [], names: [] });
@@ -552,7 +528,7 @@ export function parseMealLog(input: string, library?: readonly Food[]): MealLog 
   const peeled = peelMealTotals(body);
   const peeledFoods = mealChunks(peeled.body).flatMap((c) => foodsFrom(c.text, cats, c.meal));
   const useTotals = !!peeled.totals && peeledFoods.length >= 2;
-  const foods = useTotals && peeled.totals ? applyMealTotals(peeledFoods, peeled.totals) : mealChunks(body).flatMap((c) => foodsFrom(c.text, cats, c.meal));
+  const foods = useTotals ? peeledFoods : mealChunks(body).flatMap((c) => foodsFrom(c.text, cats, c.meal));
   if (!foods.length) return empty("none");
   const kind = /再加|加上|还要|再来/.test(text) ? "add" : "record";
   return { kind, foods, names: foods.map((f) => f.name), totals: useTotals ? peeled.totals || undefined : undefined };

@@ -55,18 +55,21 @@ describe("doubao meal lines", () => {
       const meal = parseMealLog(text, lib);
       expect(meal.foods.map((f) => f.grams)).toEqual(plateGrams);
       expect(meal.totals).toMatchObject({ kcal: 710, protein: 35, fat: 29, carbs: 75 });
-      expect(sum(meal.foods.map((f) => f.kcal))).toBe(710);
-      expect(sum(meal.foods.map((f) => f.protein))).toBe(35);
-      expect(sum(meal.foods.map((f) => f.fat))).toBe(29);
-      expect(sum(meal.foods.map((f) => f.carbs))).toBe(75);
-      expect(meal.foods[6].kcal).toBeLessThan(400);
+      const tofu = meal.foods[0];
+      const liver = meal.foods[6];
+      expect(tofu.kcal).toBeCloseTo(29.4, 5);
+      expect(tofu.protein).toBeCloseTo(3.66, 5);
+      expect(liver.kcal).toBeCloseTo(39, 5);
+      expect(liver.protein).toBeCloseTo(5.79, 5);
+      expect(meal.foods[1].missing).toBe(true);
+      expect(sum(meal.foods.map((f) => f.kcal))).not.toBe(710);
       const turned = resolveTurn([], text, JSON.stringify({
         intent: "record",
         reply: "按每100g另估成 900 kcal",
         pending: [{ name: "包装食品", grams: 450, kcal: 900, protein: 40, carbs: 80, fat: 30 }],
       }), day, lib);
       expect(turned.pending.map((p) => p.name)).toEqual(plateNames);
-      expect(sum(turned.pending.map((p) => p.kcal))).toBe(710);
+      expect(turned.pending[0].kcal).toBeCloseTo(29.4, 5);
       expect(turned.reply).toContain("热量：710 kcal");
       expect(turned.reply).toContain("蛋白质：35 g");
       expect(turned.reply).toContain("脂肪：29 g");
@@ -87,8 +90,11 @@ describe("doubao meal lines", () => {
       expect(split.reply).toContain("碳水");
       expect(split.reply).toContain("热量");
     }
-    expect(split.reply).toMatch(/北豆腐 30g：蛋白质 .+脂肪 .+碳水 .+热量 /);
-    expect(sum(split.pending.map((p) => p.kcal))).toBe(710);
+    expect(split.reply).toContain("北豆腐 30g：蛋白质 3.7 g，脂肪 1.4 g，碳水 0.5 g，热量 29 kcal");
+    expect(split.reply).toContain("猪里脊(熟) 50g：蛋白质 13.5 g，脂肪 2.5 g，碳水 0 g，热量 78 kcal");
+    expect(split.reply).toContain("猪肝 30g：蛋白质 5.8 g，脂肪 1.1 g，碳水 1.5 g，热量 39 kcal");
+    expect(split.reply).toContain("糖黄糕 100g：蛋白质 —");
+    expect(sum(split.pending.map((p) => p.kcal))).not.toBe(710);
     const offline = fallbackTurn(first.pending, "分开计算", day, lib);
     expect(offline?.reply).toContain("糖黄糕 100g");
     expect(offline?.pending).toHaveLength(7);
@@ -114,6 +120,34 @@ describe("doubao meal lines", () => {
     expect(eachLocked.format).toBe("each");
     expect(eachLocked.lock).toBeUndefined();
     expect(eachLocked.reply).toContain("白菜豆干 200g");
+  });
+
+  it("uses my foods when the saved name only shares the dish, not the gram note", () => {
+    const mine: Food[] = [
+      { n: "白菜豆干", k: 90, p: 7, c: 6, f: 1, g: 100, u: "100g", mine: true },
+      { n: "西兰花紫甘蓝胡萝卜凉菜120g（少油）", k: 63, p: 3.3, c: 5.8, f: 1.7, g: 100, u: "100g", mine: true },
+      { n: "东北血肠100g（无肥肉）", k: 90, p: 10, c: 7, f: 5, g: 100, u: "100g", mine: true },
+    ];
+    const meal = parseMealLog(cold, [...lib, ...mine]);
+    expect(meal.foods.map((f) => f.name)).toEqual(["白菜豆干", "西兰花紫甘蓝胡萝卜凉菜120g（少油）", "东北血肠100g（无肥肉）"]);
+    expect(meal.foods.map((f) => f.grams)).toEqual([200, 120, 100]);
+    expect(meal.foods[0].kcal).toBeCloseTo(180, 5);
+    expect(meal.foods[1].kcal).toBeCloseTo(75.6, 5);
+    expect(meal.foods[2].kcal).toBeCloseTo(90, 5);
+    const total = (key: "kcal" | "protein" | "carbs" | "fat") => meal.foods.reduce((s, f) => s + f[key], 0);
+    expect(total("kcal")).toBeCloseTo(345.6, 5);
+    expect(total("protein")).toBeCloseTo(27.96, 1);
+    expect(total("carbs")).toBeCloseTo(25.96, 1);
+    expect(total("fat")).toBeCloseTo(9.04, 1);
+    const turned = resolveTurn([], cold, "not json", day, [...lib, ...mine], { format: "summary" });
+    expect(turned.reply).toContain("热量：346 kcal");
+    expect(turned.reply).toContain("蛋白质：28 g");
+    expect(turned.reply).toContain("碳水：26 g");
+    expect(turned.reply).toContain("脂肪：9 g");
+    expect(turned.reply).not.toContain("没有另做估算");
+    const split = resolveTurn(turned.pending, "分开计算", "not json", day, [...lib, ...mine]);
+    expect(split.reply).toContain("白菜豆干 200g：蛋白质 14 g，脂肪 2 g，碳水 12 g，热量 180 kcal");
+    expect(split.reply).toContain("东北血肠100g（无肥肉） 100g：蛋白质 10 g，脂肪 5 g，碳水 7 g，热量 90 kcal");
   });
 
   it("stores the dialogue on this phone and keeps it out of the diet sync", () => {
