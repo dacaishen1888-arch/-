@@ -532,7 +532,12 @@ export class SyncEngine {
       state.soft = false;
       state.queue = needsPush(merged, new Map(remote.map((item) => [item.key, item])));
       saveState(this.storage(), state);
-      if (patch) this.opts.onApply?.(patch);
+      // 同步成功后总是把本地已落盘的饮食记录交给界面。
+      // 存储里已经是云端内容、但界面还停在空记录时，writeSnapshot 认为没变化，不会发 patch。
+      const storedLog = this.storage().getItem("fl_log");
+      const applied = { ...(patch || {}) };
+      if (storedLog != null) applied.fl_log = storedLog;
+      if (Object.keys(applied).length) this.opts.onApply?.(applied);
       if (state.queue.length) {
         const more = state.queue.map((item) => ({ ...item }));
         await this.put(token, more);
