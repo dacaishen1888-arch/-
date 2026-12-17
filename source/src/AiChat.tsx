@@ -54,7 +54,7 @@ function answerKnown(text: string): string {
   return `${food.name}大约每100g ${Math.round(food.k)} kcal，蛋白 ${food.p}g、碳水 ${food.c}g、脂肪 ${food.f}g。这是内置估算，没有写入饮食记录。`;
 }
 
-export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, onRemember, compact = false, slim = false, foods = [] }: {
+export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, onRemember, compact = false, slim = false, buryTools = false, foods = [] }: {
   date: string;
   meal: string;
   today: string;
@@ -66,6 +66,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   compact?: boolean;
   slim?: boolean;
   foods?: readonly Food[];
+  buryTools?: boolean;
 }) {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [pending, setPending] = useState<PendingFood[]>(loadPending);
@@ -274,7 +275,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   const photoPick = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onPhoto(f); };
   return (
     <div data-testid="ai-chat" style={{ border: compact ? "none" : "1px solid #5c3c48", borderRadius: compact ? 0 : 16, padding: compact ? 0 : 12, display: "flex", flexDirection: "column", gap: 10, background: compact ? "transparent" : "#1c1218" }}>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+      <div className={buryTools ? "ct-bury" : undefined} style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         <label style={lab}>拍照<input data-testid="photo-camera" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>
         <label style={{ ...lab, background: "#24161c" }}>从相册选<input data-testid="photo-album" type="file" accept="image/*" style={{ display: "none" }} onChange={photoPick} /></label>
       </div>
@@ -295,8 +296,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
       {err && <div data-testid="ai-error" role="alert" style={{ color: "#ffb020", fontSize: 14 }}>{err}</div>}
       {pending.length > 0 && (
         <div data-testid="ai-pending" className="ct-pend" onPointerDown={(e) => { const t = e.target as HTMLElement; if (t.closest?.("[data-testid=ai-confirm]")) return; arm(); }}>
-          <div style={{ color: "#fff", fontWeight: 700 }}>{`待添加 ${pending.length} 样 · ${date} · 约 ${kcal} kcal`}</div>
-          <div style={{ color: "#8e8e93", fontSize: 12 }}>还没写入饮食记录。克数改动会按原估算比例缩放。同名食物只会留一条。</div>
+          <div style={{ color: "#fff", fontWeight: 700 }}>{`待添加 ${pending.length} 样 · 约 ${kcal} kcal`}</div>
           {pending.map((p) => (
             <div key={p.id} data-testid={`pend-${p.name}`} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
               <span style={{ flex: "1 1 140px", color: "#fff", fontSize: 15 }}>{p.name}<span style={{ color: p.missing ? "#ffb020" : "#8e8e93", fontSize: 12 }}>{p.missing ? " · 营养未识别，请补充" : ` · ${p.source === "barcode" ? "条码" : p.source === "table" ? "内置" : "估算"} · 这份 ${Math.round(p.kcal)} kcal · 蛋白 ${p.protein.toFixed(1)} · 碳水 ${p.carbs.toFixed(1)} · 脂肪 ${p.fat.toFixed(1)} · 约 ${per100(p)}/100g`}</span></span>
@@ -337,7 +337,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
       {!compact && <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         <button type="button" data-testid="ai-send" disabled={busy} onClick={() => sendText(txt)} style={{ minHeight: 44, padding: "0 16px", borderRadius: 12, border: "none", background: "#e3b34c", color: "#1a1008", fontWeight: 700, fontSize: 16, opacity: busy ? 0.6 : 1 }}>发送</button>
         <label style={lab}>拍照识标签<input data-testid="photo-input" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>
-        <button type="button" onClick={() => scan ? stopCam() : startCam()} style={{ ...lab, background: "#24161c" }}>{scan ? "停止扫码" : "扫条码"}</button>
+        <button type="button" data-testid="scan-btn" onClick={() => scan ? stopCam() : startCam()} style={{ ...lab, background: "#24161c" }}>{scan ? "停止扫码" : "扫条码"}</button>
         <label style={{ ...lab, background: "#24161c" }}>相册条码<input data-testid="barcode-file" type="file" accept="image/*" style={{ display: "none" }} onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; readBarcodeFile(f).then((c) => { if (c) { setCode(c.replace(/\D/g, "")); lookup(c); } else setErr("这张图里没有认出条码。可以改拍营养成分表，或手动输入。"); }); }} /></label>
       </div>}
       {scan && <video ref={vid} playsInline muted style={{ width: "100%", maxHeight: 240, borderRadius: 10, background: "#000" }} />}
