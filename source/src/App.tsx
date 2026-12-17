@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { type ChangeEvent, useRef, Page, Section, Text, Grid, Input, Select, Button, Segmented, Rows, Table, LineChart, Properties, Callout, NumberedList, Toggle, Steps, Floating, Fragment, useGrokTheme, useState, useEffect, useMemo } from "grok/canvas";
-import { MEALS, PROFILE_DEFAULT, QTY_CHIPS, WHEY_DOSE, WHEY_NOTE, WHEY_SCOOP, addDays, addSeparateRoutines, analyzeWindow, applyQty, calcTargets, carbWhy, clampQty, migrateProteinTargets, migrateWheySupplement, dayDiff, dayKindLabel, dayKindOf, dayKindShort, dueReminders, entryFromFood, entryFromSupplement, fatLeftLabel, foodFromEntry as foodFromEntryEx, formatMacro, formatQty, holdPress, isBaseFoodName, isSameFoodName, macroBrief, markReminderSeen, mergeSearchFoods, movingAverage, myFoodLabel, parseWeekPlan, pickReminder, plannedKind, proteinBand, r0, resolveDayKind, scaleEntryGrams, scaleEntryKcal, seenReminders, servingAmount, shanghaiClock, shanghaiToday, spendHint, streakCount, suggestMeal, targetsFor, todayAnalysis, weekBalance, weekday, weekDates, mondayOf, analyzeDates, weeklyDeficit, type Body, type DayKind, type Entry, type Food, type HoldEvent, type HoldState, type Profile, type Reminder, type SavedDayTarget, type WeekPlan, type WeekSlot } from "./logic";
+import { MEALS, PROFILE_DEFAULT, QTY_CHIPS, WHEY_DOSE, WHEY_NOTE, WHEY_SCOOP, addDays, addSeparateRoutines, analyzeWindow, applyQty, calcTargets, carbWhy, clampQty, migrateProteinTargets, migrateWheySupplement, dayDiff, dayKindLabel, dayKindOf, dayKindShort, dueReminders, entryFromFood, entryFromSupplement, fatLeftLabel, foodFromEntry as foodFromEntryEx, formatMacro, formatQty, holdPress, isBaseFoodName, isRoutineFood, isSameFoodName, foodBaseName, macroBrief, markReminderSeen, mergeSearchFoods, movingAverage, myFoodLabel, needsTrainCarb, parseWeekPlan, pickReminder, plannedKind, proteinBand, r0, resolveDayKind, scaleEntryGrams, scaleEntryKcal, seenReminders, servingAmount, shanghaiClock, shanghaiToday, spendHint, streakCount, suggestMeal, targetsFor, todayAnalysis, weekBalance, weekday, weekDates, mondayOf, analyzeDates, weeklyDeficit, type Body, type DayKind, type Entry, type Food, type HoldEvent, type HoldState, type Profile, type Reminder, type SavedDayTarget, type WeekPlan, type WeekSlot } from "./logic";
 import { CN_COUNT, CN_FOODS } from "./cnFoods";
 import { parseMealLog } from "./parseMeal";
 import { capturePage, deliverShot } from "./sharePage";
@@ -11,7 +11,7 @@ import { AiService } from "./aiService";
 import { LoginScreen } from "./loginScreen";
 import { requireLogin } from "./requireLogin";
 import { AccountSync, SyncDot, useSyncStatus } from "./accountSync";
-import { ActivityRings, DayBoard, Sheet, leadingBlanks, monthDates, shiftMonth, type CalCell, type RingArc } from "./dayBoard";
+import { DayBoard, DayFigures, Sheet, dayTone, leadingBlanks, monthDates, shiftMonth, type CalCell } from "./dayBoard";
 import { installCloudSync, SYNC_APPLY_EVENT } from "./sync";
 import { noteLocalDataChanged } from "./syncBus";
 import { applyProposal, inferTdee, parseAdaptUndo, parseGoalPace, proposeWeek, type AdaptUndo, type GoalPace } from "./adaptive";
@@ -1203,17 +1203,6 @@ function WeekPanel({ log, profile, saved, kinds, plan, rules, today, onPick }: {
   </div>;
 }
 
-function ringArcs(day: { status: string; shownK: number; targetK: number; p: number; targetPMin: number; targetPMax: number; c: number; targetCMin: number; targetCMax: number; f: number; targetF: number }): RingArc[] {
-  const logged = day.status !== "未记录";
-  const frac = (now: number, goal: number) => logged && goal > 0 ? now / goal : 0;
-  return [
-    { frac: frac(day.shownK, day.targetK), color: "#ff6b93", over: day.status === "超出" },
-    { frac: frac(day.p, day.targetPMin), color: "#e3b34c", over: logged && day.p > day.targetPMax },
-    { frac: frac(day.c, day.targetCMin), color: "#e7b0e4", over: logged && day.c > day.targetCMax },
-    { frac: frac(day.f, day.targetF), color: "#ffb086", over: logged && day.f > day.targetF },
-  ];
-}
-
 function QuickAdd({ entry, onAdd }: { entry: Entry; onAdd: (e: Entry) => void }) {
   const base = entry.grams > 0 ? entry.grams : 0;
   const [g, setG] = useState(base);
@@ -1570,8 +1559,8 @@ export default function App() {
   const sp1 = supp[date] || [];
   const suppEntryName = (it: SuppItem) => `${it.n}${it.dose ? " " + it.dose : ""}`;
   const isSuppLog = (e: Entry, it: SuppItem) => e.name === it.n || e.name.startsWith(it.n + " ×") || e.name.startsWith(suppEntryName(it)) || ((it.dose || "").startsWith("1勺") && it.dose !== "1勺" && e.name.startsWith(it.n + " 1勺"));
-  const togSupp = (n: string, qty = 1) => { const on = sp1.includes(n); const it = suppList.find((x: SuppItem) => x.n === n); setSupp((S: Record<string, string[]>) => ({ ...S, [date]: on ? (S[date] || []).filter((x: string) => x !== n) : [...(S[date] || []), n] })); if (!it) return; if (!on) addEntry({ ...entryFromSupplement(it, qty), meal: "加餐" }, false); else setLog((L: Record<string, Entry[]>) => ({ ...L, [date]: (L[date] || []).filter((e: Entry) => !isSuppLog(e, it)) })); };
-  const setSuppAmount = (it: SuppItem, qty: number) => { const q = clampQty(qty); setPickQty((M) => ({ ...M, ["s:" + it.n]: q })); if (!sp1.includes(it.n)) return; setLog((L: Record<string, Entry[]>) => ({ ...L, [date]: (L[date] || []).map((e: Entry) => isSuppLog(e, it) ? { ...entryFromSupplement(it, q), id: e.id, meal: e.meal || "加餐" } : e) })); };
+  const togSupp = (n: string, qty = 1) => { const on = sp1.includes(n); const it = suppList.find((x: SuppItem) => x.n === n); setSupp((S: Record<string, string[]>) => ({ ...S, [date]: on ? (S[date] || []).filter((x: string) => x !== n) : [...(S[date] || []), n] })); if (!it) return; if (!on) addEntry({ ...entryFromSupplement(it, qty), meal: "加餐", source: "routine" }, false); else setLog((L: Record<string, Entry[]>) => ({ ...L, [date]: (L[date] || []).filter((e: Entry) => !isSuppLog(e, it)) })); };
+  const setSuppAmount = (it: SuppItem, qty: number) => { const q = clampQty(qty); setPickQty((M) => ({ ...M, ["s:" + it.n]: q })); if (!sp1.includes(it.n)) return; setLog((L: Record<string, Entry[]>) => ({ ...L, [date]: (L[date] || []).map((e: Entry) => isSuppLog(e, it) ? { ...entryFromSupplement(it, q), id: e.id, meal: e.meal || "加餐", source: "routine" } : e) })); };
   const setEntryQty = (id: number, qty: number) => setLog((L: Record<string, Entry[]>) => ({ ...L, [date]: (L[date] || []).map((e: Entry) => e.id === id ? applyQty(e, qty) : e) }));
   const num = (v: string | undefined) => { const x = parseFloat(v || ""); return x > 0 ? x : 0; };
   const askSupp = (old?: SuppItem) => { const n = (window.prompt("补剂名称", old ? old.n : "") || "").trim(); if (!n) return; if (suppList.some((x: SuppItem) => x.n === n && x !== old)) { flash("已有同名补剂"); return; } const dose = window.prompt("剂量说明（可留空，如 1勺 / 5g）", old ? old.dose : ""); if (dose === null) return; const nu = window.prompt("营养（可留空）：热量kcal,蛋白g,碳水g,脂肪g", old ? [old.k, old.p, old.c, old.f].join(",") : ""); if (nu === null) return; const [k, pp, c, f] = nu.split(/[,，\s]+/); const it: SuppItem = { n, dose: dose.trim(), k: num(k), p: num(pp), c: num(c), f: num(f) };
@@ -1586,25 +1575,34 @@ export default function App() {
   useEffect(() => { setUndoIds([]); }, [tab]);
   const undo = () => { const ids = new Set(undoIds); setLog((L: Record<string, Entry[]>) => ({ ...L, [date]: (L[date] || []).filter((e: Entry) => !ids.has(e.id)) })); setUndoIds([]); flash("已撤销"); };
   const cloneTo = (es: Entry[], when = date, remember = true, text?: string) => { const t = Date.now() * 1000 + logSeq.current; logSeq.current += Math.max(es.length, 1); setUndoIds(es.map((_: Entry, i: number) => t + i)); const ne = es.map((e: Entry, i: number) => ({ ...e, id: t + i })); setLog((L: Record<string, Entry[]>) => ({ ...L, [when]: [...(L[when] || []), ...ne] })); notify(ne, text); if (remember) rememberFoods(ne.map(foodFromEntry).filter((f: Food | null): f is Food => !!f)); };
-  const placeRoutine = (name: string, es: Entry[], q: number, meal: string) => { if (!es.length) { flash("这个常规还是空的"); return; } chooseMeal(meal, "add"); const items = es.map((e: Entry) => ({ ...applyQty({ ...e, qty: 1, name: e.name.replace(/\s*×[\d.]+$/, "") }, q), meal })); cloneTo(items, date, true, `✓ 已添加 ${name}${q === 1 ? "" : ` ×${formatQty(q)}`} 到 ${meal}`); };
+  const placeRoutine = (name: string, es: Entry[], q: number, meal: string) => { if (!es.length) { flash("这个常规还是空的"); return; } chooseMeal(meal, "add"); const items = es.map((e: Entry) => ({ ...applyQty({ ...e, qty: 1, name: e.name.replace(/\s*×[\d.]+$/, "") }, q), meal, source: "routine" as const })); cloneTo(items, date, false, `✓ 已添加 ${name}${q === 1 ? "" : ` ×${formatQty(q)}`} 到 ${meal}`); };
   const bfDone = useRef(false);
   useEffect(() => {
     if (bfDone.current) return;
     const all = Object.keys(log).flatMap((d: string) => log[d] || []);
     if (!all.length && !Object.keys(log).length) return;
     bfDone.current = true;
-    const fs = all.map(foodFromEntry).filter((f: Food | null): f is Food => !!f);
+    const names = routineNameSet();
+    const fs = all.filter((e: Entry) => !isRoutineFood(e.name, names)).map(foodFromEntry).filter((f: Food | null): f is Food => !!f);
     if (fs.length) rememberFoods(fs);
   }, [log]);
   const copyYesterday = () => { const y = addDays(date, -1); const es = log[y] || []; if (!es.length) { flash("昨天没有记录"); return; } cloneTo(es); flash(`已复制昨天 ${es.length} 条`); };
   const saveTpl = () => { const n = tplName.trim(); if (!n || !entries.length) { flash("今天还没有记录"); return; } setTpls((T: Record<string, Entry[]>) => ({ ...T, [n]: entries })); flash(`已保存模板“${n}”`); };
-  const recent = useMemo(() => { const seen = new Set<string>(); const out: Entry[] = []; Object.keys(log).sort().reverse().forEach((d: string) => [...(log[d] || [])].reverse().forEach((e: Entry) => { if (out.length < 8 && !seen.has(e.name)) { seen.add(e.name); out.push(e); } })); return out; }, [log]);
-  const frequent = useMemo(() => { const map = new Map<string, { e: Entry; n: number }>(); Object.keys(log).sort().forEach((d: string) => (log[d] || []).forEach((e: Entry) => { const key = e.name.replace(/\s*×[\d.]+$/, ""); const cur = map.get(key); if (cur) { cur.n += 1; cur.e = e; } else map.set(key, { e, n: 1 }); })); return [...map.values()].filter((x) => x.n >= 2).sort((a, b) => b.n - a.n).slice(0, 8).map((x) => x.e); }, [log]);
+  const routineNames = useMemo(() => {
+    const names = new Set<string>();
+    Object.values(tpls).forEach((es: Entry[]) => (es || []).forEach((e: Entry) => names.add(foodBaseName(e.name))));
+    suppList.forEach((it: SuppItem) => names.add(it.n));
+    return names;
+  }, [tpls, suppList]);
+  const routineNameSet = () => routineNames;
+  const keepForRecall = (e: Entry) => !isRoutineFood(e.name, routineNames);
+  const recent = useMemo(() => { const seen = new Set<string>(); const out: Entry[] = []; Object.keys(log).sort().reverse().forEach((d: string) => [...(log[d] || [])].reverse().forEach((e: Entry) => { if (!keepForRecall(e)) return; const key = foodBaseName(e.name); if (out.length < 8 && !seen.has(key)) { seen.add(key); out.push(e); } })); return out; }, [log, routineNames]);
+  const frequent = useMemo(() => { const map = new Map<string, { e: Entry; n: number }>(); Object.keys(log).sort().forEach((d: string) => (log[d] || []).forEach((e: Entry) => { if (!keepForRecall(e)) return; const key = foodBaseName(e.name); const cur = map.get(key); if (cur) { cur.n += 1; cur.e = e; } else map.set(key, { e, n: 1 }); })); return [...map.values()].filter((x) => x.n >= 2).sort((a, b) => b.n - a.n).slice(0, 8).map((x) => x.e); }, [log, routineNames]);
   const gramsUsed = (name: string, fallback: number) => {
     const typed = parseFloat(rowG[name] || "");
     if (typed > 0) return typed;
     for (const d of Object.keys(log).sort().reverse()) {
-      const hit = [...(log[d] || [])].reverse().find((e: Entry) => isSameFoodName(e.name, name) || e.name.replace(/\s*×[\d.]+$/, "").startsWith(name));
+      const hit = [...(log[d] || [])].reverse().find((e: Entry) => keepForRecall(e) && (isSameFoodName(e.name, name) || foodBaseName(e.name).startsWith(name)));
       if (hit && hit.grams > 0) return hit.grams;
     }
     return fallback;
@@ -1638,6 +1636,7 @@ export default function App() {
   };
   const [swipeId, setSwipeId] = useState(0);
   const [gramEdit, setGramEdit] = useState(0);
+  const [mealEdit, setMealEdit] = useState("");
   const [trash, setTrash] = useState<{ e: Entry; n: number } | null>(null);
   const swipeX = useRef(0);
   useEffect(() => { if (tab === "add") { const el = sRef.current; if (el) el.focus(); } }, [tab]);
@@ -2050,15 +2049,27 @@ export default function App() {
           <div className="ct-loglist">
             {MEALS.filter((m: string) => entries.some((e: Entry) => e.meal === m)).map((m: string) => {
               const es = entries.filter((e: Entry) => e.meal === m);
-              const mk = es.reduce((a: number, e: Entry) => a + e.k, 0), mp = es.reduce((a: number, e: Entry) => a + e.p, 0);
+              const mk = es.reduce((a: number, e: Entry) => a + e.k, 0), mp = es.reduce((a: number, e: Entry) => a + e.p, 0), mc = es.reduce((a: number, e: Entry) => a + e.c, 0), mf = es.reduce((a: number, e: Entry) => a + e.f, 0);
+              const editing = mealEdit === m;
               return (
-                <div key={m} data-meal={m}>
-                  <div className="ct-mealtitle">{`${m} · ${r0(mk)} kcal · 蛋白 ${r0(mp)}g`}</div>
+                <div key={m} className="ct-meal" data-meal={m} data-editing={editing ? "1" : "0"} style={{ background: `${MEAL_C[m]}14`, border: `1px solid ${MEAL_C[m]}33`, borderLeft: `4px solid ${MEAL_C[m]}` }}>
+                  <div className="ct-mhead">
+                    <span className="ct-micon" style={{ background: `${MEAL_C[m]}2e` }}>{MEAL_I[m]}</span>
+                    <span className="ct-mname" style={{ color: MEAL_C[m] }}>{m}</span>
+                    <button type="button" className={`ct-ib${editing ? " on" : ""}`} aria-pressed={editing} aria-label={editing ? `完成编辑${m}` : `编辑${m}`} onClick={() => setMealEdit(editing ? "" : m)}>{editing ? chk : pen}</button>
+                    <span className="ct-msum"><b style={{ color: MEAL_C[m] }}>{r0(mk)}</b>{` kcal · 碳 ${formatMacro(mc)}g · 蛋 ${formatMacro(mp)}g · 脂 ${formatMacro(mf)}g`}</span>
+                  </div>
+                  {needsTrainCarb(train, m, mc) && <p className="ct-carb" data-testid={`carb-${m}`}>训练前后补碳：建议各 40–60g</p>}
                   {es.map((e: Entry) => (
                     <div key={e.id} className={`ct-swipe${swipeId === e.id ? " open" : ""}`} onPointerDown={(ev) => { if ((ev.target as HTMLElement).closest("button,input,select")) return; swipeX.current = ev.clientX; (ev.currentTarget as HTMLElement).setPointerCapture?.(ev.pointerId); }} onPointerUp={(ev) => { if ((ev.target as HTMLElement).closest("button,input,select")) return; const dx = swipeX.current - ev.clientX; if (dx > 48) setSwipeId(e.id); else if (dx < -24) setSwipeId(0); }}>
-                      <div className={`ct-flog${hl.includes(e.id) ? " ct-hl" : ""}`} role="button" tabIndex={0} onClick={() => { if (swipeId === e.id) return; setGramEdit(gramEdit === e.id ? 0 : e.id); }} onKeyDown={(ev) => { if (ev.key === "Enter") setGramEdit(gramEdit === e.id ? 0 : e.id); }}>
-                        <span className="ct-fname">{`${e.name}${e.grams ? ` ${r0(e.grams)}g` : ""}`}</span>
-                        {gramEdit === e.id ? <input className="ct-mini" type="number" inputMode="decimal" aria-label={`克数 ${e.name}`} defaultValue={String(r0(e.grams || e.k))} key={`${e.id}-g`} onClick={(ev) => ev.stopPropagation()} onBlur={(ev: { target: { value: string } }) => { const n = parseFloat(ev.target.value); if (e.grams > 0) patchLog(e.id, (x: Entry) => scaleEntryGrams(x, n)); else patchLog(e.id, (x: Entry) => scaleEntryKcal(x, n)); setGramEdit(0); }} /> : <span className="ct-fmeta">{`${r0(e.k)} kcal · P${e.p.toFixed(0)} C${e.c.toFixed(0)} F${e.f.toFixed(0)}`}</span>}
+                      <div className={`ct-flog${hl.includes(e.id) ? " ct-hl" : ""}`} role="button" tabIndex={0} onClick={() => { if (editing || swipeId === e.id) return; setGramEdit(gramEdit === e.id ? 0 : e.id); }}>
+                        <span className="ct-fname">{`${e.name}${editing ? "" : e.grams ? ` ${r0(e.grams)}g` : ""}`}</span>
+                        {editing ? <Fragment>
+                          <select aria-label={`餐次 ${e.name}`} value={e.meal} onChange={(ev: ChangeEvent<HTMLSelectElement>) => patchLog(e.id, (x: Entry) => ({ ...x, meal: ev.target.value }))} className="ct-mini">{MEALS.map((mm: string) => <option key={mm} value={mm}>{mm}</option>)}</select>
+                          {e.grams > 0 ? <input className="ct-mini" type="number" inputMode="decimal" aria-label={`克数 ${e.name}`} defaultValue={String(r0(e.grams))} key={`${e.id}-g-${r0(e.grams)}`} onClick={(ev) => ev.stopPropagation()} onBlur={(ev: { target: { value: string } }) => patchLog(e.id, (x: Entry) => scaleEntryGrams(x, parseFloat(ev.target.value)))} /> : <input className="ct-mini" type="number" inputMode="decimal" aria-label={`热量 ${e.name}`} defaultValue={String(r0(e.k))} key={`${e.id}-k-${r0(e.k)}`} onClick={(ev) => ev.stopPropagation()} onBlur={(ev: { target: { value: string } }) => patchLog(e.id, (x: Entry) => scaleEntryKcal(x, parseFloat(ev.target.value)))} />}
+                          {e.qty ? <QtyPicker label={`记录${e.id}`} value={e.qty} onChange={(q: number) => setEntryQty(e.id, q)} /> : null}
+                          <button type="button" className="ct-ic" aria-label={`删除 ${e.name}`} onClick={(ev) => { ev.stopPropagation(); setTrash({ e, n: Date.now() }); del(e.id); }}>✕</button>
+                        </Fragment> : gramEdit === e.id ? <input className="ct-mini" type="number" inputMode="decimal" aria-label={`克数 ${e.name}`} defaultValue={String(r0(e.grams || e.k))} key={`${e.id}-tap`} onClick={(ev) => ev.stopPropagation()} onBlur={(ev: { target: { value: string } }) => { const n = parseFloat(ev.target.value); if (e.grams > 0) patchLog(e.id, (x: Entry) => scaleEntryGrams(x, n)); else patchLog(e.id, (x: Entry) => scaleEntryKcal(x, n)); setGramEdit(0); }} /> : <span className="ct-fmeta">{`${r0(e.k)} kcal · C${e.c.toFixed(0)} P${e.p.toFixed(0)} F${e.f.toFixed(0)}`}</span>}
                       </div>
                       <button type="button" className="ct-swipe-del" aria-label={`删除 ${e.name}`} onClick={() => { setTrash({ e, n: Date.now() }); del(e.id); setSwipeId(0); }}>删除</button>
                     </div>
@@ -2078,14 +2089,6 @@ export default function App() {
       <div className="ct-card" data-testid="week-card" data-week-card="1">
         <div className="ct-chead"><h2 className="ct-ctitle">本周总结</h2><button type="button" data-share-hide="1" onClick={shareWeek}>分享这张卡片</button></div>
         <p className="ct-note" data-testid="hit-rule">{HIT_RULE}</p>
-        <div className="ct-metrics">
-          <div className="ct-metric"><span>达标天数</span><b>{summary.hitDays}<small style={{ fontSize: 14, color: "#8e8e93" }}>{`/${summary.loggedDays || 0}`}</small></b></div>
-          <div className="ct-metric"><span>平均蛋白</span><b>{summary.loggedDays ? summary.avgProtein : "—"}<small style={{ fontSize: 14, color: "#8e8e93" }}> g</small></b></div>
-          <div className="ct-metric"><span>体重</span><b>{summary.weightDelta == null ? "—" : `${summary.weightDelta > 0 ? "+" : ""}${summary.weightDelta}`}<small style={{ fontSize: 14, color: "#8e8e93" }}> kg</small></b></div>
-          <div className="ct-metric"><span>腰围</span><b>{summary.waistDelta == null ? "—" : `${summary.waistDelta > 0 ? "+" : ""}${summary.waistDelta}`}<small style={{ fontSize: 14, color: "#8e8e93" }}> cm</small></b></div>
-          <div className="ct-metric"><span>训练</span><b>{summary.sessions}<small style={{ fontSize: 14, color: "#8e8e93" }}> 次</small></b></div>
-          <div className="ct-metric"><span>连续</span><b>{hitStreak}<small style={{ fontSize: 14, color: "#8e8e93" }}>{` 达标 / ${streak} 记录`}</small></b></div>
-        </div>
       </div>
       <div className="ct-card" data-testid="adapt-card">
         <div className="ct-chead"><h2 className="ct-ctitle">自动调目标</h2><span className="ct-cycle">{weekday(today) === 1 ? "本周一" : "每周一复查"}</span></div>
@@ -2105,35 +2108,28 @@ export default function App() {
         <div className="ct-chead"><h2 className="ct-ctitle">{`近7天 · ${ana.days[0] ? `${Number(ana.days[0].date.slice(5, 7))}月${Number(ana.days[0].date.slice(8))}日` : ""} 至 ${Number(date.slice(5, 7))}月${Number(date.slice(8))}日`}</h2></div>
         <div className="ct-seg2" role="group" aria-label="分析范围"><button type="button" className={weekOn ? "" : "on"} aria-pressed={!weekOn} onClick={() => setWeekOn(false)}>每日</button><button type="button" className={weekOn ? "on" : ""} aria-pressed={weekOn} onClick={() => setWeekOn(true)}>一周</button></div>
         {weekOn ? <WeekPanel log={log} profile={profile} saved={savedTargets} kinds={dayKinds} plan={weekPlan} rules={carbRules} today={today} onPick={(iso) => { setDate(iso); setWeekOn(false); }} /> : <div data-testid="day-view">
-        <div className="ct-metrics">
-          <div className={`ct-metric ${ana.proteinDays > 0 && ana.proteinReached === ana.proteinDays ? "ct-hit" : "ct-need"}`} data-testid="protein-reach"><span>蛋白吃够</span><b>{ana.proteinReached}<small style={{ fontSize: 14, color: "#8e8e93" }}>{`/${ana.proteinDays} 天`}</small></b></div>
-          <div className={`ct-metric ${ana.trainLogged > 0 && ana.trainCarbReached === ana.trainLogged ? "ct-hit" : "ct-need"}`} data-testid="carb-reach"><span>训练日碳水吃够</span><b>{ana.trainCarbReached}<small style={{ fontSize: 14, color: "#8e8e93" }}>{`/${ana.trainLogged} 天`}</small></b></div>
-          <div className="ct-metric"><span>已记录</span><b>{loggedN}<small style={{ fontSize: 14, color: "#8e8e93" }}>/7 天</small></b></div>
-          <div className="ct-metric"><span>日均缺口</span><b>{loggedN ? ana.avgDeficit : "—"}<small style={{ fontSize: 14, color: "#8e8e93" }}> kcal</small></b></div>
+        <div className="ct-metrics" data-testid="stat-grid">
+          {(() => {
+            const proHit = ana.proteinDays > 0 && ana.proteinReached === ana.proteinDays;
+            const carbOver = ana.days.some((d) => d.kind === "train" && d.status !== "未记录" && d.c > d.targetCMax);
+            const carbHit = ana.trainLogged > 0 && ana.trainCarbReached === ana.trainLogged && !carbOver;
+            const hitOver = ana.overCount > 0;
+            const hitOk = summary.loggedDays > 0 && summary.hitDays === summary.loggedDays && !hitOver;
+            const tone = (kind: "hit" | "short" | "over" | "none") => kind === "none" ? "" : `tone-${kind}`;
+            return <Fragment>
+              <div className={`ct-metric ${tone(ana.proteinDays ? (proHit ? "hit" : "short") : "none")}`} data-testid="protein-reach"><span>蛋白吃够</span><b>{ana.proteinReached}<small>{`/7 天`}</small></b><p>{`平均 ${summary.loggedDays ? summary.avgProtein : "—"}g`}</p></div>
+              <div className={`ct-metric ${tone(ana.trainLogged ? (carbOver ? "over" : carbHit ? "hit" : "short") : "none")}`} data-testid="carb-reach"><span>训练日碳水吃够</span><b>{ana.trainCarbReached}<small>{`/${ana.trainLogged} 天`}</small></b></div>
+              <div className={`ct-metric ${tone(summary.loggedDays ? (hitOver ? "over" : hitOk ? "hit" : "short") : "none")}`} data-testid="hit-days"><span>达标天数</span><b>{summary.hitDays}<small>{`/${summary.loggedDays || 0}`}</small></b><p>{`连续 ${hitStreak} 天 · 已记录 ${loggedN} 天 · 训练 ${summary.sessions} 次`}</p></div>
+              <div className={`ct-metric ${tone(!loggedN ? "none" : ana.avgDeficit < 0 ? "over" : "hit")}`} data-testid="deficit"><span>日均缺口</span><b>{loggedN ? ana.avgDeficit : "—"}<small> kcal</small></b></div>
+              <div className="ct-metric" data-testid="weight-card"><span>体重</span><b>{summary.weightDelta == null ? "—" : `${summary.weightDelta > 0 ? "+" : ""}${summary.weightDelta}`}<small> kg</small></b></div>
+              <div className="ct-metric" data-testid="waist-card"><span>腰围</span><b>{summary.waistDelta == null ? "—" : `${summary.waistDelta > 0 ? "+" : ""}${summary.waistDelta}`}<small> cm</small></b></div>
+            </Fragment>;
+          })()}
         </div>
-        {(() => {
-          const logged = ana.days.filter((d) => d.status !== "未记录");
-          const mean = (pick: (d: typeof ana.days[number]) => number) => logged.length ? logged.reduce((sum, d) => sum + pick(d), 0) / logged.length : 0;
-          const avgDay = { status: logged.length ? (mean((d) => d.shownK) > mean((d) => d.targetK) ? "超出" : "未超标") : "未记录", shownK: mean((d) => d.shownK), targetK: mean((d) => d.targetK) || 1, p: mean((d) => d.p), targetPMin: mean((d) => d.targetPMin) || 1, targetPMax: mean((d) => d.targetPMax), c: mean((d) => d.c), targetCMin: mean((d) => d.targetCMin) || 1, targetCMax: mean((d) => d.targetCMax), f: mean((d) => d.f), targetF: mean((d) => d.targetF) || 1 };
-          const tone = (now: number, goal: number, cap: number, banded: boolean, color: string) => {
-            const pc = Math.round(now / (goal || 1) * 100);
-            const gentle = banded && now > cap;
-            const hard = banded ? false : now > goal;
-            const over = banded ? now > cap : now > goal;
-            return { pct: logged.length ? `${pc}%${hard ? "↑" : ""}` : "—", tone: !logged.length ? color : gentle ? "#e3b34c" : over ? "#ff5c6a" : color };
-          };
-          const rows: CalloutRow[] = [
-            { label: "卡", value: logged.length ? `${r0(avgDay.shownK)}/${r0(avgDay.targetK)}` : "—", ...tone(avgDay.shownK, avgDay.targetK, avgDay.targetK, false, "#ff6b93"), color: "#ff6b93", deep: "#9b2348", track: "#d4376c", frac: avgDay.shownK / (avgDay.targetK || 1), side: "l", slot: "t" },
-            { label: "蛋", value: logged.length ? `${r0(avgDay.p)}/${r0(avgDay.targetPMin)}g` : "—", ...tone(avgDay.p, avgDay.targetPMin, avgDay.targetPMax, true, "#e3b34c"), color: "#e3b34c", deep: "#c4922a", track: "#e3b34c", frac: avgDay.p / (avgDay.targetPMin || 1), side: "r", slot: "t" },
-            { label: "碳", value: logged.length ? `${r0(avgDay.c)}/${r0(avgDay.targetCMin)}g` : "—", ...tone(avgDay.c, avgDay.targetCMin, avgDay.targetCMax, true, "#e7b0e4"), color: "#e7b0e4", deep: "#b46ec0", track: "#e7b0e4", frac: avgDay.c / (avgDay.targetCMin || 1), side: "l", slot: "b" },
-            { label: "脂", value: logged.length ? `${r0(avgDay.f)}/${r0(avgDay.targetF)}g` : "—", ...tone(avgDay.f, avgDay.targetF, avgDay.targetF, false, "#ffb086"), color: "#ffb086", deep: "#d4784a", track: "#ffc4a2", frac: avgDay.f / (avgDay.targetF || 1), side: "r", slot: "b" },
-          ];
-          return <div data-testid="week-rings" className="ct-weekrings">
-            <div className="ct-ringbox"><CalloutRings gid="wk" aria="近7天平均完成度，外到内是热量、蛋白、碳水、脂肪" center={logged.length ? String(Math.round(Math.abs(avgDay.targetK - avgDay.shownK))) : "—"} sub={logged.length && avgDay.shownK > avgDay.targetK ? "超出" : "还可以吃"} rows={rows} /></div>
-            <div className="ct-miniring-row">{ana.days.map((d) => <button type="button" key={d.date} onClick={() => { setDate(d.date); setSheetDay(d.date); }}><ActivityRings size={36} arcs={ringArcs(d)} /><small>{`${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8))}`}</small><small>{dayKindShort(d.kind)}</small></button>)}</div>
-          </div>;
-        })()}
-        <DayBoard title={calMode === "week" ? `${Number(calDates[0].slice(5, 7))}月${Number(calDates[0].slice(8))}日 – ${Number(calDates[6].slice(8))}日` : `${Number(date.slice(5, 7))}月`} mode={calMode} blanks={calMode === "month" ? leadingBlanks(calDates[0]) : 0} selected={date} onMode={setCalMode} onPrev={() => setDate(calMode === "week" ? addDays(date, -7) : shiftMonth(date, -1))} onNext={() => setDate(calMode === "week" ? addDays(date, 7) : shiftMonth(date, 1))} onOpen={(iso) => { setDate(iso); setSheetDay(iso); }} days={calStats.days.map((d): CalCell => ({ date: d.date, status: d.status, kind: d.kind, mark: d.kind === "train" ? "高" : d.kind === "cardio" ? "中" : "低", part: weekPlan[weekday(d.date)]?.part ? partLabel(weekPlan[weekday(d.date)].part, weekPlan[weekday(d.date)].partName).slice(0, 2) : "", rings: ringArcs(d) }))} />
+        <div data-testid="week-rings" className="ct-weekrings">
+          <div className="ct-miniring-row">{ana.days.map((d) => { const logged = d.status !== "未记录"; const tone = dayTone(logged, d.status === "超出", logged && d.p + 1e-6 < d.targetPMin, logged && d.p > d.targetPMax); return <button type="button" key={d.date} className={`tone-${tone}`} data-tone={tone} onClick={() => { setDate(d.date); setSheetDay(d.date); }}><small>{`${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8))}`}</small><DayFigures logged={logged} kcal={d.shownK} pro={r0(d.p)} /><small>{dayKindShort(d.kind)}</small></button>; })}</div>
+        </div>
+        <DayBoard title={calMode === "week" ? `${Number(calDates[0].slice(5, 7))}月${Number(calDates[0].slice(8))}日 – ${Number(calDates[6].slice(8))}日` : `${Number(date.slice(5, 7))}月`} mode={calMode} blanks={calMode === "month" ? leadingBlanks(calDates[0]) : 0} selected={date} onMode={setCalMode} onPrev={() => setDate(calMode === "week" ? addDays(date, -7) : shiftMonth(date, -1))} onNext={() => setDate(calMode === "week" ? addDays(date, 7) : shiftMonth(date, 1))} onOpen={(iso) => { setDate(iso); setSheetDay(iso); }} days={calStats.days.map((d): CalCell => { const logged = d.status !== "未记录"; return { date: d.date, status: d.status, kind: d.kind, mark: d.kind === "train" ? "高" : d.kind === "cardio" ? "中" : "低", part: weekPlan[weekday(d.date)]?.part ? partLabel(weekPlan[weekday(d.date)].part, weekPlan[weekday(d.date)].partName).slice(0, 2) : "", logged, kcal: d.shownK, pro: r0(d.p), tone: dayTone(logged, d.status === "超出", logged && d.p + 1e-6 < d.targetPMin, logged && d.p > d.targetPMax) }; })} />
         {sheetDay && [...ana.days, ...calStats.days].some((d) => d.date === sheetDay) && (() => { const d = [...ana.days, ...calStats.days].find((x) => x.date === sheetDay)!; const wd = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][weekday(d.date)]; const cls = d.status === "超出" ? "over" : d.status === "未超标" ? "ok" : "none"; return <Sheet title={`${Number(d.date.slice(5, 7))}月${Number(d.date.slice(8))}日 ${wd}`} onClose={() => setSheetDay("")}>
           <div className={`ct-day on`} data-status={d.status}><div className="ct-day-top"><b>{dayKindLabel(d.kind)}</b><span className={`ct-st ${cls}`}>{d.status}</span></div>
           {d.status === "未记录" ? <p className="ct-note">没有饮食记录。不和目标比较，也不算未达标。</p> : <Fragment>
@@ -2418,9 +2414,21 @@ button:active,.ct-row:active{transform:scale(.97);opacity:.85}
 .ct-calbar b{flex:1}
 .ct-calhead,.ct-cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
 .ct-calhead span{text-align:center;color:#a89496;font-size:11px}
-.ct-cell{min-width:0;min-height:76px;border-radius:12px;border:1px solid rgba(227,179,76,.16);background:#140c10;color:#f6e7c1;padding:4px 1px;display:flex;flex-direction:column;align-items:center;gap:1px;font-size:10px;overflow:hidden}
-.ct-cell b{font-size:13px;white-space:nowrap}
-.ct-cell small{max-width:100%;color:#cbb6c0;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ct-cell{min-width:0;min-height:64px;border-radius:12px;border:1px solid rgba(227,179,76,.16);background:#140c10;color:#f6e7c1;padding:3px 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-size:10px;overflow:hidden}
+.ct-cell b.n{font-size:12px;font-weight:700;white-space:nowrap;line-height:1.1}
+.ct-cell b.k,.ct-miniring-row b.k{font-size:11px;font-weight:800;line-height:1.05;white-space:nowrap}
+.ct-cell b.p,.ct-miniring-row b.p{font-size:10px;font-weight:750;line-height:1.05;white-space:nowrap}
+.tone-none b.k,.tone-none b.p{color:#8e8e93}
+.tone-hit b.k,.tone-hit b.p{color:#3dcc7a}
+.tone-short b.k,.tone-short b.p{color:#ffb020}
+.tone-over b.k,.tone-over b.p{color:#ff4d5a}
+.ct-cell.tone-hit{background:rgba(61,204,122,.22)}
+.ct-cell.tone-short{background:rgba(255,176,32,.24)}
+.ct-cell.tone-over{background:rgba(255,77,90,.26)}
+.ct-miniring-row button.tone-hit{background:rgba(61,204,122,.22);border-radius:10px}
+.ct-miniring-row button.tone-short{background:rgba(255,176,32,.26);border-radius:10px}
+.ct-miniring-row button.tone-over{background:rgba(255,77,90,.28);border-radius:10px}
+.ct-cell small{max-width:100%;color:#cbb6c0;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:clip}
 .ct-cell i{display:block;width:70%;height:3px;border-radius:3px;background:#3a2830}
 .ct-cell.ok i{background:#3dcc7a}.ct-cell.over i{background:#ff5c6a}.ct-cell.on{outline:1px solid #e3b34c}
 .ct-planrow{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;width:100%}
@@ -2435,8 +2443,9 @@ button:active,.ct-row:active{transform:scale(.97);opacity:.85}
 .ct-train-actions{display:flex;flex-direction:column;gap:8px;width:100%;margin-top:8px}
 .ct-ringbox{margin:0 -12px}
 .ct-ringbox svg{width:100%;height:auto;display:block;overflow:visible}
-.ct-miniring-row{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;margin-top:12px}
-.ct-miniring-row button{min-width:0;padding:0;border:none;background:none;color:#cbb6c0;font-size:10px;display:flex;flex-direction:column;align-items:center;gap:1px;white-space:nowrap}
+.ct-miniring-row{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;margin-top:4px}
+.ct-miniring-row button{min-width:0;padding:2px 0;border:none;background:none;color:#cbb6c0;font-size:10px;display:flex;flex-direction:column;align-items:center;gap:1px;white-space:nowrap;overflow:hidden}
+.ct-miniring-row small{white-space:nowrap;line-height:1.1}
 .ct-kinds button{white-space:nowrap}
 .ct-sheet{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.5);display:flex;align-items:flex-end}
 .ct-sheet-card{width:100%;max-height:78vh;overflow:auto;background:#1c1218;border-radius:20px 20px 0 0;padding:16px 16px calc(28px + env(safe-area-inset-bottom));box-sizing:border-box}
@@ -2477,8 +2486,13 @@ select.ct-mini{width:88px}
 .ct-more summary{min-height:44px;display:flex;align-items:center;color:#9a9a9a;cursor:pointer}
 .ct-metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
 .ct-metric{background:#261820;border-radius:16px;padding:12px 14px;min-width:0}
-.ct-metric b{display:block;margin-top:2px;font-size:26px;font-weight:800;letter-spacing:-.5px;color:#fff;font-variant-numeric:tabular-nums;line-height:1.1}
-.ct-metric span{color:#cbb6c0;font-size:12px;line-height:1.35}
+.ct-metric b{display:block;margin-top:2px;font-size:26px;font-weight:800;letter-spacing:-.5px;color:#fff;font-variant-numeric:tabular-nums;line-height:1.1;white-space:nowrap}
+.ct-metric b small{font-size:14px;font-weight:700;color:#cbb6c0}
+.ct-metric span,.ct-metric p{color:#cbb6c0;font-size:12px;line-height:1.35;margin:0;white-space:normal}
+.ct-metric p{margin-top:4px}
+.ct-metric.tone-hit{background:rgba(61,204,122,.2)}.ct-metric.tone-hit b{color:#3dcc7a}
+.ct-metric.tone-short{background:rgba(255,176,32,.22)}.ct-metric.tone-short b{color:#ffb020}
+.ct-metric.tone-over{background:rgba(255,77,90,.24)}.ct-metric.tone-over b{color:#ff4d5a}
 .ct-days{display:flex;flex-direction:column;gap:8px;margin-top:12px}
 .ct-day{background:#261820;border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:4px}
 .ct-day.on{box-shadow:inset 0 0 0 1.5px rgba(227,179,76,.55)}
@@ -2637,10 +2651,14 @@ select.ct-mini{width:88px}
 .ct-pf span{color:#cbb6c0;font-size:11px}
 .ct-pf input{height:36px;min-width:0;box-sizing:border-box;border-radius:10px;border:1px solid rgba(227,179,76,.28);background:#140c10;color:#fff;font-size:15px;padding:0 8px}
 .ct-loglist{display:flex;flex-direction:column;gap:14px}
-.ct-mealtitle{color:#fff;font-weight:600;font-size:15px;line-height:1.35;white-space:normal;border-bottom:1px solid rgba(255,255,255,.14);padding-bottom:6px}
-.ct-flog{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;width:100%;box-sizing:border-box;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.08);color:#cbb6c0;font-size:14px;background:#1c1218;cursor:pointer}
-.ct-fname{flex:1 1 12em;min-width:8em;color:#fff;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35;word-break:break-word}
-.ct-fmeta{flex:0 0 auto;white-space:nowrap;font-size:13px;color:#cbb6c0;font-variant-numeric:tabular-nums}
+.ct-meal{border-radius:16px;padding:10px 12px 4px}
+.ct-mhead{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,.08)}
+.ct-micon{flex:none;width:26px;height:26px;border-radius:13px;display:inline-flex;align-items:center;justify-content:center;font-size:14px}
+.ct-mname{flex:0 0 auto;white-space:nowrap;font-weight:700;font-size:16px;line-height:1.2}
+.ct-msum{margin-left:auto;flex:1 1 16em;min-width:min(100%,16em);text-align:right;color:#cbb6c0;font-size:12px;line-height:1.35;white-space:normal;font-variant-numeric:tabular-nums}
+.ct-flog{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;width:100%;box-sizing:border-box;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.08);color:#cbb6c0;font-size:14px;background:transparent;cursor:pointer}
+.ct-fname{flex:1 0 auto;max-width:100%;color:#fff;font-size:15px;line-height:1.35;white-space:normal;overflow:visible;text-overflow:clip;word-break:break-word}
+.ct-fmeta{margin-left:auto;flex:0 0 auto;white-space:nowrap;font-size:12px;color:#cbb6c0;font-variant-numeric:tabular-nums}
 .ct-cfood>b small{white-space:nowrap}
 .ct-shot-foot{margin:8px 0 0;text-align:center;color:#a89496;font-size:12px;letter-spacing:.2px}
 .ct-shot{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.72);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:10px;padding:16px 16px calc(24px + env(safe-area-inset-bottom))}

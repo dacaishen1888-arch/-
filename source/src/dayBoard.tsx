@@ -48,14 +48,31 @@ export function ActivityRings({ size, arcs, label }: { size: number; arcs: RingA
   </svg>;
 }
 
+export type DayTone = "hit" | "short" | "over" | "none";
+
+export function dayTone(logged: boolean, kcalOver: boolean, proShort: boolean, proOver: boolean): DayTone {
+  if (!logged) return "none";
+  if (kcalOver || proOver) return "over";
+  if (proShort) return "short";
+  return "hit";
+}
+
 export type CalCell = {
   date: string;
   status: string;
   kind: "train" | "cardio" | "rest" | string;
   mark: string;
   part: string;
-  rings?: RingArc[];
+  logged: boolean;
+  kcal: number;
+  pro: number;
+  tone: DayTone;
 };
+
+export function DayFigures({ logged, kcal, pro }: { logged: boolean; kcal: number; pro: number }) {
+  if (!logged) return <><b className="k">—</b><b className="p">—</b></>;
+  return <><b className="k">{kcal}</b><b className="p">{`蛋${pro}`}</b></>;
+}
 
 const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 
@@ -86,9 +103,9 @@ export function DayBoard({ title, mode, days, blanks, selected, onMode, onPrev, 
       {days.map((day) => {
         const cls = day.status === "超出" ? "over" : day.status === "未超标" ? "ok" : "none";
         const num = Number(day.date.slice(8));
-        return <button type="button" key={day.date} className={`ct-cell ${cls}${day.date === selected ? " on" : ""}`} data-testid={`day-${day.date}`} data-status={day.status} onClick={() => onOpen(day.date)}>
-          {day.rings ? <ActivityRings size={30} arcs={day.rings} /> : <i />}
-          <b>{num}</b>
+        return <button type="button" key={day.date} className={`ct-cell ${cls} tone-${day.tone}${day.date === selected ? " on" : ""}`} data-testid={`day-${day.date}`} data-status={day.status} data-tone={day.tone} onClick={() => onOpen(day.date)}>
+          <b className="n">{num}</b>
+          <DayFigures logged={day.logged} kcal={day.kcal} pro={day.pro} />
           <small>{day.mark}{day.part ? ` ${day.part}` : ""}</small>
         </button>;
       })}
