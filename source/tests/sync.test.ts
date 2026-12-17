@@ -156,4 +156,47 @@ describe("sync merge", () => {
     expect(used).toBe(`Bearer ${"d".repeat(64)}`);
     expect(engine.profile()).toMatchObject({ isAdmin: true, qwenLinked: true, qwenPaid: true });
   });
+
+  it("keeps fractional local ids in explode so a frequent-food add is not dropped", () => {
+    const frac = { id: 1797508356384.384, meal: "晚餐", name: "橙子", grams: 200, k: 94, p: 1.8, c: 23.6, f: 0.2 };
+    const keys = [...explode({ fl_log: JSON.stringify({ "2026-12-17": [frac] }) }).keys()];
+    expect(keys).toEqual([`fl_log${SEP}2026-12-17${SEP}1797508356384`]);
+    const rebuilt = JSON.parse(topFromCells("fl_log", [{ key: keys[0], value: explode({ fl_log: JSON.stringify({ "2026-12-17": [frac] }) }).get(keys[0])!, updatedAt: 1, deleted: false }]));
+    expect(rebuilt["2026-12-17"][0].id).toBe(1797508356384);
+    expect(rebuilt["2026-12-17"][0].name).toBe("橙子");
+  });
+
+  it("does not tombstone cloud food logs when local fl_log was wiped", async () => {
+    let now = 1_700_000_000_000;
+    const items = new Map<string, Queued>();
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/auth/verify")) return Response.json({ token: "b".repeat(64), refreshToken: "c".repeat(64), expiresAt: now + 3_600_000, email: "a@b.cn", isAdmin: false });
+      if (url.endsWith("/me")) return Response.json({ email: "a@b.cn", isAdmin: false, qwen: { linked: false, memberType: null, paid: false } });
+      if (!url.endsWith("/sync")) return new Response("no", { status: 404 });
+      if ((init?.method ?? "GET") === "PUT") {
+        const body = JSON.parse(String(init?.body)) as { items: Queued[] };
+        for (const item of body.items) items.set(item.key, { ...item });
+        return Response.json({ ok: true });
+      }
+      return Response.json({ items: [...items.values()], serverTime: now });
+    };
+    const storage = memoryStorage({ fl_log: JSON.stringify({ "2026-12-01": [entry(1, "米饭"), entry(2, "鸡蛋")] }) });
+    const engine = createSyncEngine({ storage, fetchImpl, now: () => now, online: () => true });
+    await engine.login("a@b.cn", "123456");
+    expect([...items.values()].filter((item) => !item.deleted).map((item) => item.key).sort()).toEqual([
+      `fl_log${SEP}2026-12-01${SEP}1`,
+      `fl_log${SEP}2026-12-01${SEP}2`,
+    ]);
+    now += 5000;
+    storage.removeItem("fl_log");
+    await engine.sync();
+    const live = [...items.values()].filter((item) => item.key.startsWith(`fl_log${SEP}`) && !item.deleted);
+    expect(live.map((item) => item.key).sort()).toEqual([
+      `fl_log${SEP}2026-12-01${SEP}1`,
+      `fl_log${SEP}2026-12-01${SEP}2`,
+    ]);
+    expect(readIds(storage)).toEqual([1, 2]);
+  });
+
 });

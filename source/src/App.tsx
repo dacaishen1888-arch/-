@@ -1486,7 +1486,7 @@ export default function App() {
       return out;
     });
   };
-  const addEntry = (e: Omit<Entry, "id">, remember = true) => { const ne = { ...e, id: Date.now() + Math.floor(Math.random() * 1000) / 1000 }; setLog((L: Record<string, Entry[]>) => ({ ...L, [date]: [...(L[date] || []), ne] })); notify([ne]); if (remember) { const f = foodFromEntry(ne); if (f) rememberFoods([f]); } };
+  const addEntry = (e: Omit<Entry, "id">, remember = true) => { const ne = { ...e, id: Date.now() * 1000 + Math.floor(Math.random() * 1000) }; setLog((L: Record<string, Entry[]>) => ({ ...L, [date]: [...(L[date] || []), ne] })); notify([ne]); if (remember) { const f = foodFromEntry(ne); if (f) rememberFoods([f]); } };
   const mult = sel ? (sel.su ? g : g / 100) : 0;
   const amt = sel && sel.su ? `${g}${sel.su}` : `${g}g`;
   const sRef = useRef<HTMLInputElement>(null);
