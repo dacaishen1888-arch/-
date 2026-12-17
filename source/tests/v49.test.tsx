@@ -76,7 +76,6 @@ describe("v49 separate routines and food protein", () => {
     expect(screen.getByText(/2样套餐/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "展开 午餐套餐" }));
     fireEvent.click(within(screen.getByRole("group", { name: "午餐套餐 添加到" })).getByRole("button", { name: "午餐" }));
-    fireEvent.click(screen.getByRole("button", { name: "编辑午餐" }));
     expect(screen.getByRole("button", { name: "删除 米饭(熟) ×1" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "删除 水煮鸡胸肉 ×1" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "删除 米饭(熟) ×1" }));

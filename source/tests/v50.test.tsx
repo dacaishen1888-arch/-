@@ -56,11 +56,9 @@ describe("opening a combo shows each food", () => {
     const dinner = document.querySelector('[data-meal="晚餐"]');
     expect(dinner?.textContent).toContain("水煮鸡胸肉");
     expect(lunch?.textContent).not.toContain("水煮鸡胸肉");
-    fireEvent.click(screen.getByRole("button", { name: "编辑午餐" }));
     fireEvent.click(screen.getByRole("button", { name: "删除 米饭(熟) ×1" }));
     expect(document.querySelector('[data-meal="午餐"]')).toBeNull();
     expect(document.querySelector('[data-meal="晚餐"]')?.textContent).toContain("水煮鸡胸肉");
-    fireEvent.click(screen.getByRole("button", { name: "编辑晚餐" }));
     expect(screen.getByRole("button", { name: "删除 水煮鸡胸肉 ×1" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "从套餐移除 水煮鸡胸肉" }));
@@ -76,7 +74,6 @@ describe("opening a combo shows each food", () => {
     fireEvent.click(screen.getByRole("button", { name: "展开 午餐套餐" }));
     expect(screen.getByTestId("combo-午餐套餐").querySelectorAll("[data-food]")).toHaveLength(2);
     fireEvent.click(within(screen.getByRole("group", { name: "午餐套餐 添加到" })).getByRole("button", { name: "午餐" }));
-    fireEvent.click(screen.getByRole("button", { name: "编辑午餐" }));
     expect(screen.getByRole("button", { name: "删除 米饭(熟) ×1" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "删除 水煮鸡胸肉 ×1" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "删除 米饭(熟) ×1" }));

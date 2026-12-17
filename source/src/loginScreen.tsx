@@ -68,7 +68,7 @@ export function LoginScreen({ onLocal }: { onLocal: () => void }) {
       <style>{LOGIN_CSS}</style>
       <div className="ct-login-card">
         <div className="ct-login-mark" aria-hidden="true">
-          <svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="22" fill="none" stroke="url(#lg)" strokeWidth="4" /><circle cx="32" cy="32" r="10" fill="none" stroke="#e3b34c" strokeWidth="3" /><defs><linearGradient id="lg" x1="8" y1="8" x2="56" y2="56"><stop offset="0" stopColor="#ff6b93" /><stop offset="1" stopColor="#d4376c" /></linearGradient></defs></svg>
+          <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={72} height={72} />
         </div>
         <h1>我的卡路里</h1>
         <p className="ct-login-tag">记下每一口，看见还剩多少。</p>
@@ -105,8 +105,8 @@ const LOGIN_CSS = `
   radial-gradient(70% 40% at 100% 110%, rgba(227,179,76,.16), transparent 46%),
   #10080d}
 .ct-login-card{max-width:400px;margin:0 auto;padding:calc(48px + env(safe-area-inset-top)) 28px 40px;display:flex;flex-direction:column;gap:16px}
-.ct-login-mark{width:64px;height:64px}
-.ct-login-mark svg{width:64px;height:64px;filter:drop-shadow(0 8px 18px rgba(212,55,108,.35))}
+.ct-login-mark{width:72px;height:72px}
+.ct-login-mark img{width:72px;height:72px;border-radius:18px;display:block;filter:drop-shadow(0 8px 18px rgba(212,55,108,.35))}
 .ct-login h1{margin:4px 0 0;font-size:34px;line-height:1.05;letter-spacing:-.4px;color:#fff;font-weight:800}
 .ct-login-tag{margin:0;color:#e3b34c;font-size:15px;letter-spacing:.04em}
 .ct-login-note{margin:0;color:#cbb6c0;font-size:14px;line-height:1.55}

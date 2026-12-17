@@ -365,8 +365,8 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
           </div>
         </div>
       )}
-      {!compact && <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-        {MEALS.map((m) => <button type="button" key={m} onClick={() => setMeal(m)} style={{ minHeight: 36, padding: "0 10px", borderRadius: 999, border: "none", background: m === meal ? MEAL_C[m] : "#24161c", color: m === meal ? "#1a1008" : "#f7f1ea", fontWeight: 600 }}>{m}</button>)}
+      {!compact && <div className="ct-meals" role="group" aria-label="对话餐次">
+        {MEALS.map((m) => <button type="button" key={m} className={m === meal ? "on" : ""} aria-pressed={m === meal} onClick={() => setMeal(m)} style={m === meal ? { background: MEAL_C[m], borderColor: MEAL_C[m], color: "#1a1008" } : undefined}>{m}</button>)}
       </div>}
       {!compact && <textarea data-testid="ai-txt" value={txt} placeholder="例如：午餐一碗饭、两个鸡蛋、一掌鸡胸。米饭改成150克。或：九牛巴氏鲜奶200毫升" rows={2} onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setTxt(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(txt); } }} style={{ minHeight: 64, padding: 10, borderRadius: 12, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 }} />}
       {!compact && <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
