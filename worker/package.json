@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "AUTH_PEPPER=test-pepper-not-a-secret RESEND_API_KEY=re_test_not_a_secret vitest run",
+    "test": "AUTH_PEPPER=test-pepper-not-a-secret RESEND_API_KEY=re_test_not_a_secret QWEN_TOKEN_KEY=test-qwen-token-key-32 ADMIN_EMAILS=owner@example.com vitest run",
     "types": "wrangler types",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"

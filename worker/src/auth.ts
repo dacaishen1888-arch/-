@@ -1,3 +1,4 @@
+import { isAdminEmail } from "./admin";
 import { hashCode, randomCode, randomSalt, randomToken, sha256Hex, timingSafeHex } from "./crypto";
 import type { IdentityType, OtpChannel } from "./channel";
 import { HttpError } from "./http";
@@ -10,7 +11,19 @@ export const RESEND_DAILY_MAX = 100;
 export const RESEND_PER_SECOND = 10;
 export const CODE_TTL_MS = 10 * 60_000;
 export const MAX_ATTEMPTS = 5;
-export const SESSION_MS = 180 * 24 * 60 * 60 * 1000;
+/** 访问令牌。过期后用刷新令牌换新的，不用把人踢下线。 */
+export const ACCESS_MS = 12 * 60 * 60 * 1000;
+/** 刷新令牌。每次成功刷新都顺延，常用的手机会一直保持登录。 */
+export const REFRESH_MS = 180 * 24 * 60 * 60 * 1000;
+export const SESSION_MS = REFRESH_MS;
+
+export type IssuedSession = {
+  token: string;
+  refreshToken: string;
+  expiresAt: number;
+  email: string;
+  isAdmin: boolean;
+};
 
 type CodeRow = {
   id: string;
@@ -115,16 +128,25 @@ function utcDayStart(now: number): number {
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
 }
 
-async function openSession(db: D1Database, userId: string, now: number): Promise<string> {
+async function issueFamily(db: D1Database, userId: string, now: number, family: string): Promise<{ token: string; refreshToken: string; expiresAt: number }> {
   const token = randomToken();
-  const tokenHash = await sha256Hex(token);
-  await db.prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, NULL)")
-    .bind(tokenHash, userId, now, now + SESSION_MS)
-    .run();
-  return token;
+  const refreshToken = randomToken();
+  const expiresAt = now + ACCESS_MS;
+  await db.batch([
+    db.prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at, revoked_at, kind, family) VALUES (?, ?, ?, ?, NULL, 'refresh', ?)")
+      .bind(await sha256Hex(refreshToken), userId, now, now + REFRESH_MS, family),
+    db.prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at, revoked_at, kind, family) VALUES (?, ?, ?, ?, NULL, 'access', ?)")
+      .bind(await sha256Hex(token), userId, now, expiresAt, family),
+  ]);
+  return { token, refreshToken, expiresAt };
 }
 
-export async function verifyEmailCode(db: D1Database, pepper: string, rawEmail: string, rawCode: string, now: number): Promise<{ token: string; email: string }> {
+async function bundle(db: D1Database, userId: string, issued: { token: string; refreshToken: string; expiresAt: number }, adminEmails: string): Promise<IssuedSession> {
+  const email = (await emailOf(db, userId)) || "";
+  return { ...issued, email, isAdmin: isAdminEmail(adminEmails, email) };
+}
+
+export async function verifyEmailCode(db: D1Database, pepper: string, rawEmail: string, rawCode: string, now: number, adminEmails = ""): Promise<IssuedSession> {
   if (!pepper || pepper.length < 8) throw new HttpError(500, "服务器未配置完成");
   const email = rawEmail.trim().toLowerCase();
   const code = rawCode.trim();
@@ -147,29 +169,57 @@ export async function verifyEmailCode(db: D1Database, pepper: string, rawEmail: 
   }
   await db.prepare("UPDATE auth_codes SET consumed = 1 WHERE id = ?").bind(row.id).run();
   const userId = await userForIdentity(db, "email", email, now);
-  const token = await openSession(db, userId, now);
-  return { token, email };
+  return bundle(db, userId, await issueFamily(db, userId, now, crypto.randomUUID()), adminEmails);
+}
+
+type SessionRow = { user_id: string; expires_at: number; revoked_at: number | null; kind: string | null; family: string | null };
+
+async function sessionByToken(db: D1Database, token: string): Promise<{ hash: string; row: SessionRow | null }> {
+  const hash = await sha256Hex(token);
+  const row = await db.prepare("SELECT user_id, expires_at, revoked_at, kind, family FROM sessions WHERE token_hash = ?")
+    .bind(hash)
+    .first<SessionRow>();
+  return { hash, row };
 }
 
 export async function requireUser(db: D1Database, token: string | null, now: number): Promise<{ userId: string } | null> {
   if (!token) return null;
-  const tokenHash = await sha256Hex(token);
-  const row = await db.prepare("SELECT user_id, expires_at, revoked_at FROM sessions WHERE token_hash = ?")
-    .bind(tokenHash)
-    .first<{ user_id: string; expires_at: number; revoked_at: number | null }>();
+  const { row } = await sessionByToken(db, token);
   if (!row || row.revoked_at || row.expires_at <= now) return null;
-  await db.prepare("UPDATE sessions SET expires_at = ? WHERE token_hash = ?").bind(now + SESSION_MS, tokenHash).run();
+  if (row.kind === "refresh") return null;
   return { userId: row.user_id };
 }
 
+/** 用刷新令牌换一对新令牌。旧的刷新令牌立即作废；拿已作废的刷新令牌再来，会把这一家全部登出。 */
+export async function refreshSession(db: D1Database, rawRefresh: string, now: number, adminEmails = ""): Promise<IssuedSession> {
+  const refresh = rawRefresh.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(refresh)) throw new HttpError(401, "登录已失效，请重新登录");
+  const { row } = await sessionByToken(db, refresh);
+  if (!row || row.kind !== "refresh" || !row.family) throw new HttpError(401, "登录已失效，请重新登录");
+  if (row.revoked_at) {
+    await db.prepare("UPDATE sessions SET revoked_at = ? WHERE family = ? AND revoked_at IS NULL").bind(now, row.family).run();
+    throw new HttpError(401, "登录已失效，请重新登录");
+  }
+  if (row.expires_at <= now) throw new HttpError(401, "登录已过期，请重新登录");
+  await db.prepare("UPDATE sessions SET revoked_at = ? WHERE family = ? AND revoked_at IS NULL").bind(now, row.family).run();
+  return bundle(db, row.user_id, await issueFamily(db, row.user_id, now, row.family), adminEmails);
+}
+
 export async function revokeSession(db: D1Database, token: string, now: number): Promise<void> {
-  const tokenHash = await sha256Hex(token);
-  await db.prepare("UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL").bind(now, tokenHash).run();
+  const { hash, row } = await sessionByToken(db, token);
+  if (row?.family) {
+    await db.prepare("UPDATE sessions SET revoked_at = ? WHERE family = ? AND revoked_at IS NULL").bind(now, row.family).run();
+    return;
+  }
+  await db.prepare("UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL").bind(now, hash).run();
 }
 
 export async function deleteAccount(db: D1Database, userId: string): Promise<void> {
   await db.batch([
     db.prepare("DELETE FROM auth_codes WHERE target IN (SELECT value FROM identities WHERE user_id = ?)").bind(userId),
+    db.prepare("DELETE FROM qwen_hits WHERE user_id = ?").bind(userId),
+    db.prepare("DELETE FROM qwen_pending WHERE user_id = ?").bind(userId),
+    db.prepare("DELETE FROM qwen_links WHERE user_id = ?").bind(userId),
     db.prepare("DELETE FROM sync_items WHERE user_id = ?").bind(userId),
     db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
     db.prepare("DELETE FROM identities WHERE user_id = ?").bind(userId),

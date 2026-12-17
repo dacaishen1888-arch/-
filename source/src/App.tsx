@@ -6,8 +6,11 @@ import { parseMealLog } from "./parseMeal";
 import { capturePage, deliverShot } from "./sharePage";
 import { pinyinScore } from "./pinyin";
 import { AiChat } from "./AiChat";
-import { entriesFromPending, loadAi, pendingToFood, testZhipu, type AiCfg } from "./aiChat";
-import { AccountSync, SyncDot } from "./accountSync";
+import { entriesFromPending, pendingToFood } from "./aiChat";
+import { AiService } from "./aiService";
+import { LoginScreen } from "./loginScreen";
+import { requireLogin } from "./requireLogin";
+import { AccountSync, SyncDot, useSyncStatus } from "./accountSync";
 import { installCloudSync, SYNC_APPLY_EVENT } from "./sync";
 import { noteLocalDataChanged } from "./syncBus";
 import { applyProposal, inferTdee, parseAdaptUndo, parseGoalPace, proposeWeek, type AdaptUndo, type GoalPace } from "./adaptive";
@@ -1262,6 +1265,7 @@ function GramPad({ grams, onChange }: { grams: number; onChange: (n: number) => 
 
 export default function App() {
   const th = useGrokTheme();
+  const syncStatus = useSyncStatus();
   const today = shanghaiToday();
   const [profile, setProfile] = useState<Profile>(() => ({ ...PROFILE_DEFAULT, ...load<Profile>("fl_profile_v2", PROFILE_DEFAULT) }));
   const [dayKinds, setDayKinds] = useState<Record<string, DayKind>>(() => {
@@ -1810,6 +1814,8 @@ export default function App() {
   const shareShot = () => shareNode(document.querySelector("[data-ct-page]"), `${date} · 我的卡路里`, `我的卡路里-${date}.png`);
   const shareWeek = () => shareNode(document.querySelector("[data-week-card]"), `${summary.monday} 这一周 · 我的卡路里`, `我的卡路里-周总结-${summary.monday}.png`);
   const shareIcon = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12" /><path d="M7 8l5-5 5 5" /><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" /></svg>;
+  const openAi = () => { setPrevTab(tab === "add" ? "log" : tab); setTab("settings"); window.setTimeout(() => document.getElementById("ai-service")?.scrollIntoView({ block: "start" }), 30); };
+  if (requireLogin() && !syncStatus.loggedIn) return <LoginScreen />;
   return (
     <Page action={tab !== "settings" ? <span style={{ display: "flex", gap: 8, alignItems: "center" }}><SyncDot />{(tab === "log" || tab === "trend" || tab === "train") && <button type="button" className="ct-gear" data-share-hide="1" aria-label="分享长图" onClick={shareShot}>{shareIcon}</button>}<button className="ct-gear" aria-label="设置" onClick={() => { setPrevTab(tab === "add" ? "log" : tab); setTab("settings"); window.scrollTo(0, 0); }}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg></button></span> : undefined} title={tab === "log" ? "今日" : tab === "train" ? "训练" : tab === "trend" ? "数据分析" : tab === "add" ? "添加" : "设置"} summary=" " width="column" lang="zh-Hans">
       <style>{CSS}</style>
@@ -1891,7 +1897,7 @@ export default function App() {
                 </select>
                 {Object.keys(tpls).map((n: string) => <button type="button" key={n} className="ct-chipbtn" onClick={() => placeRoutine(n, tpls[n] || [], 1, meal)}>{`套餐 ${n}`}</button>)}
               </div>
-              <AiChat buryTools slim compact={!showAi} foods={FOODS} date={date} meal={meal} today={today} setDate={setDate} setMeal={pickMeal} flash={flash} onRemember={(fs: Food[]) => rememberFoods(fs)} onCommit={(items, when) => { const es = entriesFromPending(items, meal).map((e) => ({ ...e, id: 0 })); rememberFoods(items.map(pendingToFood)); cloneTo(es, when, false); }} />
+              <AiChat buryTools slim compact={!showAi} foods={FOODS} date={date} meal={meal} today={today} setDate={setDate} setMeal={pickMeal} flash={flash} onNeedQwen={openAi} onRemember={(fs: Food[]) => rememberFoods(fs)} onCommit={(items, when) => { const es = entriesFromPending(items, meal).map((e) => ({ ...e, id: 0 })); rememberFoods(items.map(pendingToFood)); cloneTo(es, when, false); }} />
               {bMode && <div className="ct-batch" style={{ border: `1px solid ${MEAL_C[meal]}66`, background: `${MEAL_C[meal]}12`, borderRadius: 14, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ color: th.text.secondary, fontSize: 13 }}>{bSel.length ? `已选 ${bSel.length} 样 → ${meal}，可调整数量` : "点选搜索结果或「最近」里的食物，可多选"}</div>
                 {bSel.map((x: BSel) => <div key={x.key} style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -2184,12 +2190,12 @@ export default function App() {
         <Toggle label="打开时提醒" value={remindOn} onChange={setRemindOn} />
         <Text>打开今天页时，按当前时间在页面里留一条提示，比如还差多少蛋白。不弹窗。同一条每天只出现一次，点关闭就收起。</Text>
       </Section>}
-      {tab === "settings" && <Section heading="AI识别设置（智谱）">
-        <AiSettings flash={flash} />
+      {tab === "settings" && <Section heading="AI 服务">
+        <AiService flash={flash} />
       </Section>}
 
       {tab === "settings" && <Section heading="数据备份">
-        <Text>不登录时数据只在本机。Safari 和主屏幕图标的存储可能不通，登录同一邮箱后会合并。智谱 Key 不会上传，也不在备份里。</Text>
+        <Text>{requireLogin() ? "饮食和体重随账号同步。智谱 Key 不会上传，也不在备份里。" : "不登录时数据只在本机。Safari 和主屏幕图标的存储可能不通，登录同一邮箱后会合并。智谱 Key 不会上传，也不在备份里。"}</Text>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           <Btn label="导出备份（下载文件）" variant="primary" onClick={doExport} />
           <Btn label="复制备份文本" onClick={doCopy} />
@@ -2300,31 +2306,6 @@ export default function App() {
 }
 
 
-
-
-function AiSettings({ flash }: { flash: (m: string) => void }) {
-  const [c, setC] = useState<AiCfg>(loadAi);
-  const [st, setSt] = useState<string>("");
-  const put = (k: keyof AiCfg, v: string) => setC((o: AiCfg) => ({ ...o, [k]: v }));
-  const saveC = () => { localStorage.setItem("fl_ai", JSON.stringify(c)); flash("已保存（仅存本机，不进入备份）"); };
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={{ color: "#8e8e93", fontSize: 13 }}>智谱 API Key（仅本机）</span><input type="password" autoComplete="off" value={c.key} placeholder="粘贴你的 API Key" onChange={(e: ChangeEvent<HTMLInputElement>) => put("key", e.target.value.trim())} style={{ minHeight: 44, width: "100%", boxSizing: "border-box", padding: "10px 12px", borderRadius: 10, border: "1px solid #34373c", background: "#0b0b0b", color: "#fff", fontSize: 16 }} /></label>
-      <NI label="接口地址" value={c.base} onChange={(v: string) => put("base", v)} />
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <NI label="文字模型" value={c.tm} onChange={(v: string) => put("tm", v)} />
-        <NI label="图片模型" value={c.vm} onChange={(v: string) => put("vm", v)} />
-      </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <Btn label="保存" variant="primary" onClick={saveC} />
-        <Btn label="测试连接" onClick={() => { const cfg = { ...c, key: c.key.trim() }; localStorage.setItem("fl_ai", JSON.stringify(cfg)); setSt(`正在连接 ${cfg.base || ""} ，模型 ${cfg.tm} …`); testZhipu(cfg).then((s) => setSt(s)).catch((e: Error) => setSt(e.message || "测试失败")); }} />
-        <Btn label="清除 Key" onClick={() => { const n = { ...c, key: "" }; setC(n); localStorage.setItem("fl_ai", JSON.stringify(n)); setSt(""); flash("已清除 Key"); }} />
-      </div>
-      {st && <p data-testid="ai-test-result" role="status" style={{ margin: 0, color: "#f6e7c1", fontSize: 14, lineHeight: 1.45 }}>{st}</p>}
-      <Text>Key 只保存在本机浏览器（fl_ai），导出备份不包含它。文字模型用免费的 glm-4.7-flash，拍照用免费的 glm-4.6v-flash。照片直接发给 open.bigmodel.cn，不经过别的服务器。</Text>
-    </div>
-  );
-}
 
 
 const CSS = `

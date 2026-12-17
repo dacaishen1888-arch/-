@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { Section, Text } from "grok/canvas";
-import { formatSyncTime, subscribeSync, syncDeleteAccount, syncLogin, syncLogout, syncNow, syncSendCode, type SyncStatus } from "./sync";
+import { formatSyncTime, getEngine, subscribeSync, syncDeleteAccount, syncLogin, syncLogout, syncNow, syncSendCode, type SyncStatus } from "./sync";
 
 export function useSyncStatus(): SyncStatus {
-  const [status, setStatus] = useState<SyncStatus | null>(null);
+  const [status, setStatus] = useState<SyncStatus>(() => getEngine().status());
   useEffect(() => subscribeSync(setStatus), []);
-  return status ?? { loggedIn: false, email: null, phase: "off", lastSyncAt: null, lastError: null, queued: 0 };
+  return status;
 }
 
 function phaseLabel(status: SyncStatus): string {

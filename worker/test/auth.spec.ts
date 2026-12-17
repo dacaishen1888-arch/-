@@ -148,6 +148,41 @@ describe("email login", () => {
     expect(Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM sessions").first<{ n: number }>())?.n)).toBe(0);
   });
 
+  it("keeps a refresh token, tells the admin apart, and rejects the refresh token as a bearer", async () => {
+    await send("Owner@Example.com");
+    const ok = await api("/auth/verify", { method: "POST", body: { email: "owner@example.com", code: codeIn(sent[0].text) }, deps: deps() });
+    const session = await ok.json() as { token: string; refreshToken: string; expiresAt: number; isAdmin: boolean; email: string };
+    expect(session.isAdmin).toBe(true);
+    expect(session.email).toBe("owner@example.com");
+    expect(session.refreshToken).toMatch(/^[0-9a-f]{64}$/);
+    expect(session.refreshToken).not.toBe(session.token);
+    expect(session.expiresAt).toBe(now + 12 * 60 * 60 * 1000);
+    const me = await api("/me", { token: session.token, deps: deps() });
+    expect(await me.json()).toMatchObject({ email: "owner@example.com", isAdmin: true, qwen: { linked: false } });
+    expect((await api("/sync", { token: session.refreshToken, deps: deps() })).status).toBe(401);
+    expect((await api("/me", { token: session.refreshToken, deps: deps() })).status).toBe(401);
+
+    now += 12 * 60 * 60 * 1000 + 1;
+    expect((await api("/sync", { token: session.token, deps: deps() })).status).toBe(401);
+    const refreshed = await api("/auth/refresh", { method: "POST", body: { refreshToken: session.refreshToken }, deps: deps() });
+    expect(refreshed.status).toBe(200);
+    const next = await refreshed.json() as { token: string; refreshToken: string; isAdmin: boolean };
+    expect(next.token).not.toBe(session.token);
+    expect(next.refreshToken).not.toBe(session.refreshToken);
+    expect(next.isAdmin).toBe(true);
+    expect((await api("/sync", { token: next.token, deps: deps() })).status).toBe(200);
+    const reused = await api("/auth/refresh", { method: "POST", body: { refreshToken: session.refreshToken }, deps: deps() });
+    expect(reused.status).toBe(401);
+    expect((await api("/sync", { token: next.token, deps: deps() })).status).toBe(401);
+
+    now += 61_000;
+    await send("guest@example.com");
+    const guest = await api("/auth/verify", { method: "POST", body: { email: "guest@example.com", code: codeIn(sent[sent.length - 1].text) }, deps: deps() });
+    const guestBody = await guest.json() as { token: string; isAdmin: boolean };
+    expect(guestBody.isAdmin).toBe(false);
+    expect((await (await api("/me", { token: guestBody.token, deps: deps() })).json()) as { isAdmin: boolean }).toMatchObject({ isAdmin: false });
+  });
+
   it("leaves SMS as an unimplemented channel", async () => {
     const sms = phoneChannel();
     expect(sms.type).toBe("phone");

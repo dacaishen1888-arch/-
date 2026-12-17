@@ -99,4 +99,61 @@ describe("sync merge", () => {
     expect(readIds(B)).toEqual([2, 3]);
     expect(resumed.status().queued).toBe(0);
   });
+
+  it("uploads existing local records on first login and still records offline", async () => {
+    let now = 1_700_000_000_000;
+    let online = true;
+    const items = new Map<string, Queued>();
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/auth/verify")) return Response.json({ token: "b".repeat(64), refreshToken: "c".repeat(64), expiresAt: now + 3_600_000, email: "a@b.cn", isAdmin: false });
+      if (url.endsWith("/me")) return Response.json({ email: "a@b.cn", isAdmin: false, qwen: { linked: false, memberType: null, paid: false } });
+      if (!url.endsWith("/sync")) return new Response("no", { status: 404 });
+      if ((init?.method ?? "GET") === "PUT") {
+        const body = JSON.parse(String(init?.body)) as { items: Queued[] };
+        for (const item of body.items) items.set(item.key, { ...item });
+        return Response.json({ ok: true });
+      }
+      return Response.json({ items: [...items.values()], serverTime: now });
+    };
+    const storage = memoryStorage({ fl_log: JSON.stringify({ "2026-12-01": [entry(1, "米饭")] }) });
+    const engine = createSyncEngine({ storage, fetchImpl, now: () => now, online: () => online });
+    await engine.login("a@b.cn", "123456");
+    expect([...items.values()].some((item) => item.value?.includes("米饭"))).toBe(true);
+    expect(engine.status().loggedIn).toBe(true);
+    online = false;
+    now += 5000;
+    const log = JSON.parse(storage.getItem("fl_log") || "{}") as Record<string, ReturnType<typeof entry>[]>;
+    log["2026-12-01"].push(entry(4, "西兰花"));
+    storage.setItem("fl_log", JSON.stringify(log));
+    await engine.sync();
+    expect(engine.status().loggedIn).toBe(true);
+    expect(engine.status().lastError).toContain("网络不可用");
+    expect([...items.values()].some((item) => item.value?.includes("西兰花"))).toBe(false);
+  });
+
+  it("refreshes an expired access token before the next sync", async () => {
+    let used = "";
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/auth/refresh")) return Response.json({ token: "d".repeat(64), refreshToken: "e".repeat(64), expiresAt: Date.now() + 3_600_000, email: "a@b.cn", isAdmin: true });
+      if (url.endsWith("/me")) return Response.json({ email: "a@b.cn", isAdmin: true, qwen: { linked: true, memberType: "plus", paid: true } });
+      if (url.endsWith("/sync")) {
+        used = new Headers(init?.headers).get("authorization") || "";
+        return Response.json({ items: [], serverTime: Date.now() });
+      }
+      return new Response("no", { status: 404 });
+    };
+    const storage = memoryStorage({
+      ct_sync_v1: JSON.stringify({
+        token: "a".repeat(64), refreshToken: "c".repeat(64), accessExpiresAt: 1, email: "a@b.cn",
+        isAdmin: false, qwenLinked: false, qwenMemberType: null, qwenPaid: false, bootstrapped: true,
+        lastSyncAt: null, lastError: null, soft: false, queue: [], clocks: {},
+      }),
+    });
+    const engine = createSyncEngine({ storage, fetchImpl, now: () => Date.now(), online: () => true });
+    await engine.sync();
+    expect(used).toBe(`Bearer ${"d".repeat(64)}`);
+    expect(engine.profile()).toMatchObject({ isAdmin: true, qwenLinked: true, qwenPaid: true });
+  });
 });

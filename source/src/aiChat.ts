@@ -763,8 +763,9 @@ export async function callAiRaw(cfg: AiCfg, messages: { role: string; content: u
 
 export async function testZhipu(cfg: AiCfg): Promise<string> {
   const ready = normalizeAi(cfg);
-  const text = await callAiRaw(ready, [{ role: "user", content: "只回复两个字：连通" }], ready.tm, { timeoutMs: 20000 });
-  const snippet = text.replace(/\s+/g, " ").trim().slice(0, 40);
+  const { chat } = await import("./aiClient");
+  const result = await chat({ messages: [{ role: "user", content: "只回复两个字：连通" }], timeoutMs: 20000, provider: "zhipu", cfg: ready });
+  const snippet = result.text.replace(/\s+/g, " ").trim().slice(0, 40);
   return `已连通 ${ready.tm}，HTTP 200。模型回复：${snippet || "（空）"}`;
 }
 
@@ -877,8 +878,13 @@ function labelPending(raw: PhotoLabel, meal?: string): PendingFood {
 export type AiItem = { name: string; grams: number; kcal: number; protein: number; carbs: number; fat: number };
 export async function callAi(cfg: AiCfg, text: string, img?: string): Promise<AiItem[]> {
   const content = img ? [{ type: "image_url", image_url: { url: img } }, { type: "text", text: text || "识别图片中的食物并估算营养" }] : text;
-  const raw = await callAiRaw(cfg, [{ role: "system", content: AI_SYS }, { role: "user", content }], img ? cfg.vm : cfg.tm);
-  const turn = resolveTurn([], text || "识别图片", raw, formatShanghai(new Date()));
+  const { chat } = await import("./aiClient");
+  const result = await chat({
+    messages: [{ role: "system", content: AI_SYS }, { role: "user", content }],
+    vision: !!img,
+    cfg,
+  });
+  const turn = resolveTurn([], text || "识别图片", result.text, formatShanghai(new Date()));
   if (turn.error) throw new Error(turn.error);
   return turn.pending.map((p) => ({ name: p.name, grams: p.grams, kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat }));
 }

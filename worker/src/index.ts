@@ -1,7 +1,8 @@
-import { deleteAccount, emailOf, requireUser, revokeSession, sendEmailCode, verifyEmailCode } from "./auth";
+import { deleteAccount, emailOf, refreshSession, requireUser, revokeSession, sendEmailCode, verifyEmailCode } from "./auth";
 import { emailChannel, resendMailer, type Mailer } from "./channel";
 import { allowedOrigin, bearer, clientIp, HttpError, json, log, preflight, readJson } from "./http";
 import { getBarcode, putBarcode } from "./barcode";
+import { accountView, qwenChat, qwenDisconnect, qwenPoll, qwenStart } from "./qwen";
 import { getSync, parseSyncItem, putSync } from "./syncapi";
 
 export type HandleDeps = { mailer?: Mailer; now?: () => number; fetch?: typeof fetch };
@@ -36,8 +37,18 @@ async function route(request: Request, env: Env, deps: HandleDeps, path: string,
   }
   if (request.method === "POST" && path === "/auth/verify") {
     const body = await readJson(request) as { email?: unknown; code?: unknown };
-    const session = await verifyEmailCode(env.DB, env.AUTH_PEPPER, String(body.email ?? ""), String(body.code ?? ""), now);
+    const session = await verifyEmailCode(env.DB, env.AUTH_PEPPER, String(body.email ?? ""), String(body.code ?? ""), now, env.ADMIN_EMAILS || "");
     return json(session, 200, origin);
+  }
+  if (request.method === "POST" && path === "/auth/refresh") {
+    const body = await readJson(request) as { refreshToken?: unknown };
+    const session = await refreshSession(env.DB, String(body.refreshToken ?? ""), now, env.ADMIN_EMAILS || "");
+    return json(session, 200, origin);
+  }
+  if (request.method === "GET" && path === "/me") {
+    const user = await requireUser(env.DB, bearer(request), now);
+    if (!user) throw new HttpError(401, "请先登录");
+    return json(await accountView(env.DB, user.userId, env.ADMIN_EMAILS), 200, origin);
   }
   if (request.method === "POST" && path === "/auth/logout") {
     const token = bearer(request);
@@ -49,8 +60,23 @@ async function route(request: Request, env: Env, deps: HandleDeps, path: string,
   if (request.method === "DELETE" && path === "/account") {
     const user = await requireUser(env.DB, bearer(request), now);
     if (!user) throw new HttpError(401, "请先登录");
+    await qwenDisconnect(env, deps.fetch ?? fetch, user.userId);
     await deleteAccount(env.DB, user.userId);
     return json({ ok: true }, 200, origin);
+  }
+  if (path === "/qwen/start" || path === "/qwen/poll" || path === "/qwen/disconnect" || path === "/qwen/chat") {
+    if (request.method !== "POST") throw new HttpError(405, "没有这个接口");
+    const user = await requireUser(env.DB, bearer(request), now);
+    if (!user) throw new HttpError(401, "请先登录");
+    const fetchImpl = deps.fetch ?? fetch;
+    if (path === "/qwen/start") return json(await qwenStart(env, fetchImpl, user.userId, now), 200, origin);
+    if (path === "/qwen/poll") return json(await qwenPoll(env, fetchImpl, user.userId, now), 200, origin);
+    if (path === "/qwen/disconnect") {
+      await qwenDisconnect(env, fetchImpl, user.userId);
+      return json({ ok: true }, 200, origin);
+    }
+    const answered = await qwenChat(env, fetchImpl, user.userId, await readJson(request), now);
+    return json(answered, 200, origin);
   }
   const barcodePath = /^\/barcode\/(\d{8,14})$/.exec(path);
   if (barcodePath) {

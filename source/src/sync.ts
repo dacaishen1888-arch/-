@@ -27,13 +27,25 @@ export type SyncStatus = {
 type Clock = { t: number; d: 0 | 1; v: string | null };
 type Persisted = {
   token: string | null;
+  refreshToken: string | null;
+  accessExpiresAt: number | null;
   email: string | null;
+  isAdmin: boolean;
+  qwenLinked: boolean;
+  qwenMemberType: string | null;
+  qwenPaid: boolean;
   bootstrapped: boolean;
   lastSyncAt: number | null;
   lastError: string | null;
   soft: boolean;
   queue: Queued[];
   clocks: Record<string, Clock>;
+};
+export type AccountProfile = {
+  isAdmin: boolean;
+  qwenLinked: boolean;
+  qwenMemberType: string | null;
+  qwenPaid: boolean;
 };
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -188,7 +200,11 @@ export function formatSyncTime(ms: number): string {
 }
 
 function emptyState(): Persisted {
-  return { token: null, email: null, bootstrapped: false, lastSyncAt: null, lastError: null, soft: false, queue: [], clocks: {} };
+  return {
+    token: null, refreshToken: null, accessExpiresAt: null, email: null, isAdmin: false,
+    qwenLinked: false, qwenMemberType: null, qwenPaid: false,
+    bootstrapped: false, lastSyncAt: null, lastError: null, soft: false, queue: [], clocks: {},
+  };
 }
 
 function loadState(storage: StorageLike): Persisted {
@@ -203,7 +219,13 @@ function loadState(storage: StorageLike): Persisted {
   const queue = asArray(raw.queue).map(asQueued).filter((item): item is Queued => !!item);
   return {
     token: typeof raw.token === "string" ? raw.token : null,
+    refreshToken: typeof raw.refreshToken === "string" ? raw.refreshToken : null,
+    accessExpiresAt: typeof raw.accessExpiresAt === "number" ? raw.accessExpiresAt : null,
     email: typeof raw.email === "string" ? raw.email : null,
+    isAdmin: raw.isAdmin === true,
+    qwenLinked: raw.qwenLinked === true,
+    qwenMemberType: typeof raw.qwenMemberType === "string" ? raw.qwenMemberType : null,
+    qwenPaid: raw.qwenPaid === true,
     bootstrapped: raw.bootstrapped === true,
     lastSyncAt: typeof raw.lastSyncAt === "number" ? raw.lastSyncAt : null,
     lastError: typeof raw.lastError === "string" ? raw.lastError : null,
@@ -313,18 +335,23 @@ export class SyncEngine {
   private online() { return this.opts.online ? this.opts.online() : typeof navigator === "undefined" || navigator.onLine !== false; }
   private fetchImpl() { return this.opts.fetchImpl ?? fetch; }
 
+  private signedIn(state: Persisted): boolean {
+    return !!(state.token || state.refreshToken);
+  }
+
   status(): SyncStatus {
     const state = loadState(this.storage());
+    const loggedIn = this.signedIn(state);
     let phase: SyncStatus["phase"] = "off";
-    if (state.token) {
+    if (loggedIn) {
       if (this.syncing) phase = "syncing";
       else if (state.lastError && !state.soft) phase = "error";
       else if (state.queue.length > 0 || !this.online()) phase = "pending";
       else phase = "ok";
     }
     return {
-      loggedIn: !!state.token,
-      email: state.token ? state.email : null,
+      loggedIn,
+      email: loggedIn ? state.email : null,
       phase,
       lastSyncAt: state.lastSyncAt,
       lastError: state.lastError,
@@ -336,6 +363,17 @@ export class SyncEngine {
     this.subs.add(fn);
     fn(this.status());
     return () => this.subs.delete(fn);
+  }
+
+  profile(): AccountProfile {
+    const state = loadState(this.storage());
+    const loggedIn = this.signedIn(state);
+    return {
+      isAdmin: loggedIn && state.isAdmin,
+      qwenLinked: loggedIn && state.qwenLinked,
+      qwenMemberType: loggedIn ? state.qwenMemberType : null,
+      qwenPaid: loggedIn && state.qwenPaid,
+    };
   }
 
   private emit() { const status = this.status(); for (const fn of this.subs) fn(status); }
@@ -374,7 +412,13 @@ export class SyncEngine {
       state.bootstrapped = false;
     }
     state.token = String(json.token || "");
+    state.refreshToken = typeof json.refreshToken === "string" ? json.refreshToken : null;
+    state.accessExpiresAt = typeof json.expiresAt === "number" ? json.expiresAt : null;
     state.email = nextEmail;
+    state.isAdmin = json.isAdmin === true;
+    state.qwenLinked = false;
+    state.qwenMemberType = null;
+    state.qwenPaid = false;
     state.lastError = null;
     state.soft = false;
     if (!state.token) throw new ApiError("登录失败", 500);
@@ -388,10 +432,38 @@ export class SyncEngine {
     if (token) { try { await this.request("/auth/logout", { method: "POST", token, body: {} }); } catch { /* 本地照样退出 */ } }
     const state = loadState(this.storage());
     state.token = null;
+    state.refreshToken = null;
+    state.accessExpiresAt = null;
+    state.isAdmin = false;
+    state.qwenLinked = false;
+    state.qwenMemberType = null;
+    state.qwenPaid = false;
     state.lastError = null;
     state.soft = false;
     saveState(this.storage(), state);
     this.emit();
+  }
+
+  noteQwen(linked: boolean, memberType: string | null, paid: boolean): void {
+    const state = loadState(this.storage());
+    state.qwenLinked = linked;
+    state.qwenMemberType = memberType;
+    state.qwenPaid = paid;
+    saveState(this.storage(), state);
+    this.emit();
+  }
+
+  async refreshProfile(): Promise<void> {
+    const state = loadState(this.storage());
+    if (!this.signedIn(state)) return;
+    const json = await this.request("/me", { method: "GET", token: state.token || "refresh" });
+    this.applyProfile(json);
+  }
+
+  async authed(path: string, body?: unknown, method = "POST"): Promise<Record<string, unknown>> {
+    const state = loadState(this.storage());
+    if (!this.signedIn(state)) throw new ApiError("请先登录", 401);
+    return this.request(path, { method, token: state.token || "refresh", body });
   }
 
   async deleteAccount(): Promise<void> {
@@ -404,10 +476,10 @@ export class SyncEngine {
 
   private async once(): Promise<void> {
     let state = loadState(this.storage());
-    if (!state.token && !state.bootstrapped) return;
+    if (!this.signedIn(state) && !state.bootstrapped) return;
     captureInto(state, readRaw(this.storage()), this.now());
     saveState(this.storage(), state);
-    if (!state.token) { this.emit(); return; }
+    if (!this.signedIn(state)) { this.emit(); return; }
     if (!this.online()) {
       state.lastError = "网络不可用，更改会在联网后同步";
       state.soft = true;
@@ -415,10 +487,16 @@ export class SyncEngine {
       this.emit();
       return;
     }
+    if (!(await this.ensureAccess(false))) {
+      this.emit();
+      return;
+    }
+    state = loadState(this.storage());
+    const token = state.token;
+    if (!token) { this.emit(); return; }
     this.syncing = true;
     this.emit();
     try {
-      const token = state.token;
       const sending = state.queue.map((item) => ({ ...item }));
       if (sending.length) await this.put(token, sending);
       state = loadState(this.storage());
@@ -448,11 +526,18 @@ export class SyncEngine {
         after.soft = false;
         saveState(this.storage(), after);
       }
+      try { await this.refreshProfile(); } catch { /* 资料刷新失败不影响已经同步的记录 */ }
     } catch (error) {
       const current = loadState(this.storage());
       const status = error instanceof ApiError ? error.status : 0;
       if (status === 401) {
         current.token = null;
+        current.refreshToken = null;
+        current.accessExpiresAt = null;
+        current.isAdmin = false;
+        current.qwenLinked = false;
+        current.qwenMemberType = null;
+        current.qwenPaid = false;
         current.lastError = "登录已失效，请重新登录";
         current.soft = false;
       } else if (status === 0) {
@@ -478,7 +563,87 @@ export class SyncEngine {
     return asArray(json.items).map(asQueued).filter((item): item is Queued => !!item);
   }
 
-  private async request(path: string, opts: { method: string; token?: string; body?: unknown }): Promise<Record<string, unknown>> {
+  private refreshing: Promise<boolean> | null = null;
+
+  private async ensureAccess(force: boolean): Promise<boolean> {
+    const state = loadState(this.storage());
+    const hasRefresh = !!state.refreshToken;
+    const fresh = !!state.token && typeof state.accessExpiresAt === "number" && state.accessExpiresAt > this.now() + 30_000;
+    if (!force && (fresh || (!hasRefresh && !!state.token))) return true;
+    if (!hasRefresh) return !force && !!state.token;
+    if (!this.online()) return !!state.token;
+    if (!this.refreshing) {
+      const refreshToken = state.refreshToken || "";
+      this.refreshing = this.doRefresh(refreshToken).finally(() => { this.refreshing = null; });
+    }
+    return this.refreshing;
+  }
+
+  private async doRefresh(refreshToken: string): Promise<boolean> {
+    try {
+      const json = await this.requestRaw("/auth/refresh", { method: "POST", body: { refreshToken } });
+      const state = loadState(this.storage());
+      state.token = String(json.token || "");
+      state.refreshToken = typeof json.refreshToken === "string" ? json.refreshToken : refreshToken;
+      state.accessExpiresAt = typeof json.expiresAt === "number" ? json.expiresAt : this.now() + 12 * 60 * 60 * 1000;
+      if (typeof json.email === "string" && json.email) state.email = json.email;
+      state.isAdmin = json.isAdmin === true;
+      state.lastError = null;
+      if (!state.token) return false;
+      saveState(this.storage(), state);
+      this.emit();
+      return true;
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        const state = loadState(this.storage());
+        state.token = null;
+        state.refreshToken = null;
+        state.accessExpiresAt = null;
+        state.isAdmin = false;
+        state.qwenLinked = false;
+        state.lastError = "登录已失效，请重新登录";
+        state.soft = false;
+        saveState(this.storage(), state);
+        this.emit();
+        return false;
+      }
+      return !!loadState(this.storage()).token;
+    }
+  }
+
+  private applyProfile(json: Record<string, unknown>): void {
+    const state = loadState(this.storage());
+    if (!this.signedIn(state)) return;
+    if (typeof json.email === "string" && json.email) state.email = json.email;
+    if (typeof json.isAdmin === "boolean") state.isAdmin = json.isAdmin;
+    const qwen = asRecord(json.qwen);
+    if (typeof qwen.linked === "boolean") state.qwenLinked = qwen.linked;
+    state.qwenMemberType = typeof qwen.memberType === "string" ? qwen.memberType : null;
+    state.qwenPaid = qwen.paid === true;
+    saveState(this.storage(), state);
+    this.emit();
+  }
+
+  private async request(path: string, opts: { method: string; token?: string; body?: unknown; retried?: boolean }): Promise<Record<string, unknown>> {
+    let token = opts.token;
+    if (token && !opts.retried) {
+      await this.ensureAccess(false);
+      token = loadState(this.storage()).token || undefined;
+      if (!token) throw new ApiError("登录已失效，请重新登录", 401);
+    }
+    try {
+      return await this.requestRaw(path, { ...opts, token });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401 && opts.token && !opts.retried) {
+        const ok = await this.ensureAccess(true);
+        const next = loadState(this.storage()).token;
+        if (ok && next) return this.request(path, { ...opts, token: next, retried: true });
+      }
+      throw error;
+    }
+  }
+
+  private async requestRaw(path: string, opts: { method: string; token?: string; body?: unknown }): Promise<Record<string, unknown>> {
     let response: Response;
     try {
       response = await this.fetchImpl()(`${API_BASE}${path}`, {
