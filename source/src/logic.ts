@@ -13,7 +13,13 @@ export type Profile = {
 };
 export type DayKind = "train" | "cardio" | "rest";
 export const PROFILE_DEFAULT: Profile = { h: "170", w: "80.1", age: "34", bf: "17.7", bmr: "1795", act: "1.6", def: "18" };
-export type Body = { date: string; w: number; waist: number; bf?: number };
+export type Body = { date: string; w: number; waist: number; bf?: number; lbm?: number; muscle?: number; vf?: number };
+
+export function leanMass(row: Pick<Body, "w" | "bf" | "lbm">): number | null {
+  if (typeof row.lbm === "number" && row.lbm > 0) return Math.round(row.lbm * 10) / 10;
+  if (row.w > 0 && typeof row.bf === "number" && row.bf > 3 && row.bf < 60) return Math.round(row.w * (1 - row.bf / 100) * 10) / 10;
+  return null;
+}
 export type Macros = { k: number; p: number; c: number; f: number };
 
 export const MEALS = ["早餐", "训练后", "午餐", "晚餐", "加餐"] as const;
@@ -74,7 +80,47 @@ export function asDayKind(trainOrKind: boolean | DayKind): DayKind {
   return trainOrKind ? "train" : "rest";
 }
 
-export type WeekSlot = { kind?: DayKind; kcal?: number; pMin?: number; pMax?: number; cMin?: number; cMax?: number; f?: number };
+export type TrainPart = "push" | "pull" | "legs" | "cardio" | "rest" | "custom";
+export type CarbTier = "high" | "midhigh" | "low" | "lowest";
+export type CarbRules = Record<TrainPart, CarbTier>;
+export const DEFAULT_CARB_RULES: CarbRules = { push: "midhigh", pull: "midhigh", legs: "high", cardio: "low", rest: "lowest", custom: "midhigh" };
+export const PARTS: TrainPart[] = ["push", "pull", "legs", "cardio", "rest", "custom"];
+
+export function parseCarbRules(raw: unknown): CarbRules {
+  const out: CarbRules = { ...DEFAULT_CARB_RULES };
+  if (!raw || typeof raw !== "object") return out;
+  const src = raw as Record<string, unknown>;
+  for (const part of PARTS) {
+    const tier = src[part];
+    if (tier === "high" || tier === "midhigh" || tier === "low" || tier === "lowest") out[part] = tier;
+  }
+  return out;
+}
+
+export function kindFromTier(tier: CarbTier): DayKind {
+  if (tier === "high" || tier === "midhigh") return "train";
+  if (tier === "low") return "cardio";
+  return "rest";
+}
+
+export function tierOf(part: TrainPart, rules?: CarbRules | null): CarbTier {
+  return (rules || DEFAULT_CARB_RULES)[part] || "midhigh";
+}
+
+const PART_LABEL: Record<TrainPart, string> = { push: "推", pull: "拉", legs: "腿", cardio: "有氧", rest: "休息", custom: "自定义" };
+const TIER_LABEL: Record<CarbTier, string> = { high: "高碳", midhigh: "中高碳", low: "低碳", lowest: "最低碳" };
+
+export function partLabel(part: TrainPart, name?: string): string {
+  if (part === "custom" && name && name.trim()) return name.trim();
+  return PART_LABEL[part];
+}
+
+export function cycleCaption(kind: DayKind, part?: TrainPart | null, tier?: CarbTier | null, customName?: string): string {
+  if (!part || !tier) return dayKindLabel(kind);
+  return `${partLabel(part, customName)} · ${TIER_LABEL[tier]}`;
+}
+
+export type WeekSlot = { kind?: DayKind; part?: TrainPart; partName?: string; kcal?: number; pMin?: number; pMax?: number; cMin?: number; cMax?: number; f?: number };
 export type WeekPlan = Partial<Record<number, WeekSlot>>;
 
 const SLOT_NUM = ["kcal", "pMin", "pMax", "cMin", "cMax", "f"] as const;
@@ -88,25 +134,28 @@ export function parseWeekPlan(raw: unknown): WeekPlan {
     const src = value as Record<string, unknown>;
     const slot: WeekSlot = {};
     if (src.kind === "train" || src.kind === "cardio" || src.kind === "rest") slot.kind = src.kind;
+    if (src.part === "push" || src.part === "pull" || src.part === "legs" || src.part === "cardio" || src.part === "rest" || src.part === "custom") slot.part = src.part;
+    if (typeof src.partName === "string" && src.partName.trim()) slot.partName = src.partName.trim().slice(0, 12);
     for (const field of SLOT_NUM) {
       const n = src[field];
       if (typeof n === "number" && isFinite(n) && n >= 0) slot[field] = r0(n);
     }
-    if (slot.kind || SLOT_NUM.some((field) => slot[field] != null)) out[day] = slot;
+    if (slot.kind || slot.part || SLOT_NUM.some((field) => slot[field] != null)) out[day] = slot;
   }
   return out;
 }
 
-export function plannedKind(iso: string, plan?: WeekPlan | null): DayKind {
-  const kind = plan?.[weekday(iso)]?.kind;
-  if (kind === "train" || kind === "cardio" || kind === "rest") return kind;
+export function plannedKind(iso: string, plan?: WeekPlan | null, rules?: CarbRules | null): DayKind {
+  const slot = plan?.[weekday(iso)];
+  if (slot?.kind === "train" || slot?.kind === "cardio" || slot?.kind === "rest") return slot.kind;
+  if (slot?.part) return kindFromTier(tierOf(slot.part, rules));
   return dayKindOf(iso);
 }
 
-export function resolveDayKind(iso: string, overrides?: Record<string, string | undefined> | null, plan?: WeekPlan | null): DayKind {
+export function resolveDayKind(iso: string, overrides?: Record<string, string | undefined> | null, plan?: WeekPlan | null, rules?: CarbRules | null): DayKind {
   const raw = overrides?.[iso];
   if (raw === "train" || raw === "cardio" || raw === "rest") return raw;
-  return plannedKind(iso, plan);
+  return plannedKind(iso, plan, rules);
 }
 
 export function dayKindLabel(kind: DayKind): string {
@@ -193,19 +242,31 @@ function slotNum(v: number | undefined, fallback: number): number {
   return typeof v === "number" && isFinite(v) && v >= 0 ? r0(v) : fallback;
 }
 
+function scaleTier(base: DayTargets, tier: CarbTier): DayTargets {
+  if (tier !== "midhigh") return base;
+  const cRef = r0(base.cRef * 0.85);
+  const cMin = r0(base.cMin * 0.85);
+  const cMax = Math.max(cMin, r0(base.cMax * 0.85));
+  return { ...base, c: cMin, cMin, cMax, cRef, kcal: r0(base.pRef * 4 + cRef * 4 + base.f * 9) };
+}
+
 /** Targets for one calendar day: weekday plan, then a manual kind for that date. */
-export function targetsFor(profile: Profile, iso: string, overrides?: Record<string, string | undefined> | null, plan?: WeekPlan | null): DayTargets {
-  const kind = resolveDayKind(iso, overrides, plan);
+export function targetsFor(profile: Profile, iso: string, overrides?: Record<string, string | undefined> | null, plan?: WeekPlan | null, rules?: CarbRules | null): DayTargets {
+  const kind = resolveDayKind(iso, overrides, plan, rules);
   const base = calcTargets(profile, kind);
   const slot = plan?.[weekday(iso)];
-  if (!slot || kind !== plannedKind(iso, plan)) return base;
+  if (!slot || kind !== plannedKind(iso, plan, rules)) return base;
   let pMin = slotNum(slot.pMin, base.pMin);
   let pMax = slotNum(slot.pMax, base.pMax);
   if (pMax < pMin) { const swap = pMin; pMin = pMax; pMax = swap; }
   let cMin = slotNum(slot.cMin, base.cMin);
   let cMax = slotNum(slot.cMax, base.cMax);
   if (cMax < cMin) { const swap = cMin; cMin = cMax; cMax = swap; }
-  return { ...base, kind, kcal: slotNum(slot.kcal, base.kcal), p: pMin, pMin, pMax, c: cMin, cMin, cMax, f: slotNum(slot.f, base.f) };
+  const next = { ...base, kind, kcal: slotNum(slot.kcal, base.kcal), p: pMin, pMin, pMax, c: cMin, cMin, cMax, f: slotNum(slot.f, base.f) };
+  const manualKind = slot.kind === "train" || slot.kind === "cardio" || slot.kind === "rest";
+  const explicit = slot.kcal != null || slot.cMin != null || slot.cMax != null || slot.f != null;
+  if (slot.part && !manualKind && !explicit) return scaleTier(next, tierOf(slot.part, rules));
+  return next;
 }
 
 export type RemainLine = { name: string; left: number; hit: boolean; text: string };
@@ -416,7 +477,7 @@ export function todayAnalysis(tot: Macros, tg: TodayTargets, train: boolean, hou
   return { lines, summary, advice };
 }
 
-export type ReminderId = "pre-carb" | "post-train" | "evening-protein" | "fat-over";
+export type ReminderId = "pre-carb" | "post-train" | "evening-protein" | "fat-over" | "protein-gap" | "carb-gap";
 export type Reminder = { id: ReminderId; text: string };
 
 export function shanghaiClock(now: Date): { h: number; m: number } {
@@ -430,7 +491,11 @@ export function dueReminders(input: { h: number; m: number; train: boolean; meal
   const mins = input.h * 60 + input.m;
   const out: Reminder[] = [];
   if (input.tot.f > input.tg.f) out.push({ id: "fat-over", text: "脂肪已经超了，后面控油。" });
-  if (mins >= 19 * 60 && input.tg.p - input.tot.p >= 30) out.push({ id: "evening-protein", text: "晚上了，蛋白还差不少，补一份蛋白或乳清。" });
+  const proteinLeft = r0(input.tg.pMin - input.tot.p);
+  const carbLeft = r0(input.tg.cMin - input.tot.c);
+  if (mins >= 19 * 60 && proteinLeft >= 30) out.push({ id: "evening-protein", text: `还差蛋白 ${proteinLeft} g，补一份蛋白或乳清。` });
+  else if (mins >= 12 * 60 && proteinLeft >= 15) out.push({ id: "protein-gap", text: `还差蛋白 ${proteinLeft} g` });
+  if (input.train && mins >= 14 * 60 && carbLeft >= 30) out.push({ id: "carb-gap", text: `还差碳水 ${carbLeft} g` });
   if (input.train && mins >= 10 * 60 + 20 && !input.meals.includes("训练后")) out.push({ id: "post-train", text: "训练后还没记，补蛋白和碳水。" });
   if (input.train && mins >= 5 * 60 && mins < 10 * 60 + 20 && (input.breakfastCarbs == null || input.breakfastCarbs < 40)) out.push({ id: "pre-carb", text: "训练前先吃碳水，大约 40–60g。" });
   return out;
@@ -654,11 +719,11 @@ function groupAvg(rows: readonly DayStat[]): GroupAvg {
   return { days: rows.length, k: avgOf(rows, "k"), p: avgOf(rows, "p"), c: avgOf(rows, "c"), f: avgOf(rows, "f"), targetK: avgOf(rows, "targetK"), targetP: avgOf(rows, "targetP"), targetPMax: avgOf(rows, "targetPMax"), targetC: avgOf(rows, "targetC"), targetCMax: avgOf(rows, "targetCMax"), targetF: avgOf(rows, "targetF"), adherence };
 }
 
-export function analyzeDates(log: Record<string, readonly Entry[] | undefined>, dates: readonly string[], profile: Profile, saved?: Record<string, Partial<SavedDayTarget> | undefined>, kinds?: Record<string, string | undefined> | null, plan?: WeekPlan | null): WindowStats {
+export function analyzeDates(log: Record<string, readonly Entry[] | undefined>, dates: readonly string[], profile: Profile, saved?: Record<string, Partial<SavedDayTarget> | undefined>, kinds?: Record<string, string | undefined> | null, plan?: WeekPlan | null, rules?: CarbRules | null): WindowStats {
   const days: DayStat[] = dates.map((date) => {
     const es = log[date] || [];
     const s = sumEntries(es);
-    const recalc = targetsFor(profile, date, kinds, plan);
+    const recalc = targetsFor(profile, date, kinds, plan, rules);
     const kind = recalc.kind;
     const train = kind === "train";
     const keep = savedDayTarget(saved?.[date]);
@@ -705,8 +770,8 @@ export function analyzeDates(log: Record<string, readonly Entry[] | undefined>, 
   };
 }
 
-export function analyzeWindow(log: Record<string, readonly Entry[] | undefined>, end: string, profile: Profile, saved?: Record<string, Partial<SavedDayTarget> | undefined>, kinds?: Record<string, string | undefined> | null, plan?: WeekPlan | null): WindowStats {
-  return analyzeDates(log, lastNDays(end, 7), profile, saved, kinds, plan);
+export function analyzeWindow(log: Record<string, readonly Entry[] | undefined>, end: string, profile: Profile, saved?: Record<string, Partial<SavedDayTarget> | undefined>, kinds?: Record<string, string | undefined> | null, plan?: WeekPlan | null, rules?: CarbRules | null): WindowStats {
+  return analyzeDates(log, lastNDays(end, 7), profile, saved, kinds, plan, rules);
 }
 
 export type WeekDayBalance = {

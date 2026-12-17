@@ -1,6 +1,7 @@
 import { deleteAccount, emailOf, requireUser, revokeSession, sendEmailCode, verifyEmailCode } from "./auth";
 import { emailChannel, resendMailer, type Mailer } from "./channel";
 import { allowedOrigin, bearer, clientIp, HttpError, json, log, preflight, readJson } from "./http";
+import { getBarcode, putBarcode } from "./barcode";
 import { getSync, parseSyncItem, putSync } from "./syncapi";
 
 export type HandleDeps = { mailer?: Mailer; now?: () => number; fetch?: typeof fetch };
@@ -50,6 +51,16 @@ async function route(request: Request, env: Env, deps: HandleDeps, path: string,
     if (!user) throw new HttpError(401, "请先登录");
     await deleteAccount(env.DB, user.userId);
     return json({ ok: true }, 200, origin);
+  }
+  const barcodePath = /^\/barcode\/(\d{8,14})$/.exec(path);
+  if (barcodePath) {
+    const code = barcodePath[1];
+    if (request.method === "GET") return json(await getBarcode(env.DB, code, clientIp(request), now), 200, origin);
+    if (request.method === "POST") {
+      const user = await requireUser(env.DB, bearer(request), now);
+      if (!user) throw new HttpError(401, "请先登录");
+      return json(await putBarcode(env.DB, user.userId, code, await readJson(request), now), 200, origin);
+    }
   }
   if (path === "/sync") {
     const user = await requireUser(env.DB, bearer(request), now);

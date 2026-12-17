@@ -16,6 +16,9 @@ const DOC = new Set([
   "fl_profile_v35",
   "fl_supp_whey_v46",
   "ct_barcodes_v47",
+  "fl_goal_pace",
+  "fl_adapt_undo",
+  "fl_carb_rules",
 ]);
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -28,7 +31,7 @@ export function validSyncKey(key: string): boolean {
   const root = parts[0];
   const date = parts[1];
   if (!date || !DATE.test(date)) return false;
-  if (root === "fl_log") return parts.length === 3 && ID.test(parts[2] || "");
+  if (root === "fl_log" || root === "fl_lifts") return parts.length === 3 && ID.test(parts[2] || "");
   if (root === "fl_body" || root === "fl_water" || root === "fl_supp" || root === "fl_day_kind") return parts.length === 2;
   return false;
 }
