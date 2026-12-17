@@ -14,6 +14,8 @@ export type MealFood = {
   matched: boolean;
   /** User wrote the macros for this portion, so they override the catalog. */
   userMacros: boolean;
+  /** An energy number was written, so later macro lines must not replace it. */
+  statedEnergy?: boolean;
   /** A number or counted unit was written, not a default serving. */
   explicit: boolean;
 };
@@ -328,9 +330,10 @@ function splitPieces(text: string): string[] {
     if (tokens.length <= 1) { out.push(part); continue; }
     let cur = "";
     const onlyQty = (t: string) => new RegExp(COUNT_UNIT, "i").test(t) || /^\d+(?:\.\d+)?\s*(g|克|ml|毫升|kg|千克)?$/i.test(t);
+    const unitWord = (t: string) => /^(?:kcal|kj|千卡|大卡|千焦|卡|克|毫升|千克|公斤|g|ml|kg)$/i.test(t);
     for (const token of tokens) {
       if (!cur) { cur = token; continue; }
-      if (onlyQty(cur)) { cur = `${cur} ${token}`; continue; }
+      if (onlyQty(cur) || unitWord(token)) { cur = `${cur} ${token}`; continue; }
       if (/^[\u4e00-\u9fffA-Za-z]/.test(token) && !onlyQty(token)) { out.push(cur); cur = token; continue; }
       cur = `${cur} ${token}`;
     }
@@ -398,8 +401,10 @@ function applyMacro(food: MealFood, macros: Macros) {
   if (macros.p != null) food.protein = macros.p * scale;
   if (macros.c != null) food.carbs = macros.c * scale;
   if (macros.f != null) food.fat = macros.f * scale;
-  if (macros.k != null) food.kcal = macros.k * scale;
-  else food.kcal = food.protein * 4 + food.carbs * 4 + food.fat * 9;
+  if (macros.k != null) {
+    food.kcal = macros.k * scale;
+    food.statedEnergy = true;
+  } else if (!food.statedEnergy) food.kcal = food.protein * 4 + food.carbs * 4 + food.fat * 9;
   food.userMacros = true;
   food.missing = false;
 }

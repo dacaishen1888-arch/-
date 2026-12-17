@@ -3,7 +3,7 @@ import { Text } from "grok/canvas";
 import { COMMON_FOODS, SHORTCUTS, hitFromShortcut, looksLikeLabel, recallBarcode, rememberBarcode, type BarHit } from "./commonFoods";
 import { contributeBarcode, lookupBarcode, syncToken, toPer100 } from "./barcodeLookup";
 import { MEALS, type Food } from "./logic";
-import { addLocalHit, buildChatMessages, callAiRaw, entriesFromPending, fallbackTurn, loadAi, looksLikeApiKey, newPendingId, pendingFromHit, pendingFromPhoto, pendingToFood, per100, resolveTurn, scalePending, upsertPending, withBase, PHOTO_SYS, type PendingFood } from "./aiChat";
+import { addLocalHit, buildChatMessages, callAiRaw, dedupeSentences, entriesFromPending, fallbackTurn, loadAi, looksLikeApiKey, newPendingId, pendingFromHit, pendingFromPhoto, pendingToFood, per100, resolveTurn, scalePending, upsertPending, withBase, PHOTO_SYS, type PendingFood } from "./aiChat";
 import { portionFromName } from "./parseMeal";
 
 const MEAL_C: Record<string, string> = { "早餐": "#f0c85a", "训练后": "#ff7aa2", "午餐": "#e2b6f2", "晚餐": "#d08ae0", "加餐": "#ffb086" };
@@ -92,7 +92,14 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   useEffect(() => { box.current?.scrollTo({ top: box.current.scrollHeight }); }, [messages, busy]);
   useEffect(() => () => stopRef.current?.(), []);
 
-  const pushBot = (text: string) => setMessages((m) => [...m, { id: newPendingId(), role: "assistant", text }]);
+  const pushBot = (text: string) => {
+    const clean = dedupeSentences(text);
+    setMessages((m) => {
+      const last = [...m].reverse().find((x) => x.role === "assistant");
+      if (last && last.text === clean) return m;
+      return [...m, { id: newPendingId(), role: "assistant", text: clean }];
+    });
+  };
   const applyTurn = (turn: { pending: PendingFood[]; reply: string; date: string | null; intent: string; error?: string }) => {
     if (turn.error) setErr(`${turn.error}。饮食记录没有改动。`);
     setPending(turn.pending);
