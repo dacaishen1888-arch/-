@@ -1,0 +1,547 @@
+import { onLocalDataChanged } from "./syncBus";
+
+export const API_BASE = "https://kcal-api.9527.pro";
+export const SYNC_STATE_KEY = "ct_sync_v1";
+export const SYNC_APPLY_EVENT = "ct-sync-apply";
+export const SEP = "\u001f";
+
+export const DOC_KEYS = [
+  "fl_profile_v2", "fl_myfoods", "fl_tpl", "fl_tpl_def", "fl_supp_list", "fl_water_btns", "fl_week_plan",
+  "fl_remind", "fl_remind_seen", "fl_day_targets", "fl_profile_v29", "fl_profile_v35", "fl_supp_whey_v46", "ct_barcodes_v47",
+  "fl_goal_pace", "fl_adapt_undo", "fl_carb_rules",
+] as const;
+export const SPLIT_KEYS = ["fl_log", "fl_body", "fl_water", "fl_supp", "fl_day_kind", "fl_lifts"] as const;
+export const TOP_KEYS = [...DOC_KEYS, ...SPLIT_KEYS];
+const FLAGS = new Set(["fl_remind", "fl_profile_v29", "fl_profile_v35", "fl_supp_whey_v46"]);
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+export type Queued = { key: string; value: string | null; updatedAt: number; deleted: boolean };
+export type SyncStatus = {
+  loggedIn: boolean;
+  email: string | null;
+  phase: "off" | "ok" | "pending" | "syncing" | "error";
+  lastSyncAt: number | null;
+  lastError: string | null;
+  queued: number;
+};
+type Clock = { t: number; d: 0 | 1; v: string | null };
+type Persisted = {
+  token: string | null;
+  email: string | null;
+  bootstrapped: boolean;
+  lastSyncAt: number | null;
+  lastError: string | null;
+  soft: boolean;
+  queue: Queued[];
+  clocks: Record<string, Clock>;
+};
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export function memoryStorage(init: Record<string, string> = {}): StorageLike {
+  const data = new Map(Object.entries(init));
+  return {
+    getItem: (key) => data.has(key) ? data.get(key)! : null,
+    setItem: (key, value) => { data.set(key, value); },
+    removeItem: (key) => { data.delete(key); },
+  };
+}
+
+export function validSyncKey(key: string): boolean {
+  if (!key || key.length > 80 || key.includes("fl_ai")) return false;
+  if ((DOC_KEYS as readonly string[]).includes(key)) return true;
+  const parts = key.split(SEP);
+  const date = parts[1];
+  if (!date || !DATE.test(date)) return false;
+  if (parts[0] === "fl_log" || parts[0] === "fl_lifts") return parts.length === 3 && /^\d{1,20}$/.test(parts[2] || "");
+  if (parts[0] === "fl_body" || parts[0] === "fl_water" || parts[0] === "fl_supp" || parts[0] === "fl_day_kind") return parts.length === 2;
+  return false;
+}
+
+export function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map((item) => stableStringify(item)).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).filter((key) => obj[key] !== undefined).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(obj[key])}`).join(",")}}`;
+}
+
+function parseJson(raw: string | null | undefined): unknown {
+  if (raw == null || raw === "") return undefined;
+  try { return JSON.parse(raw) as unknown; } catch { return undefined; }
+}
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+function isDate(value: string): boolean {
+  return DATE.test(value);
+}
+function entryId(id: unknown): string | null {
+  if (typeof id === "number" && Number.isInteger(id) && id >= 0 && id < 1e16) return String(id);
+  if (typeof id === "string" && /^\d{1,20}$/.test(id)) return id;
+  return null;
+}
+
+/** 把整包 localStorage 拆成可按条合并的单元格。fl_ai 不在里面。 */
+export function explode(raw: Record<string, string | null | undefined>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const key of DOC_KEYS) {
+    const value = raw[key];
+    if (value == null || value === "") continue;
+    if (FLAGS.has(key)) {
+      const flag = value.trim();
+      if (flag === "0" || flag === "1") out.set(key, flag);
+      continue;
+    }
+    const parsed = parseJson(value);
+    if (parsed !== undefined) out.set(key, stableStringify(parsed));
+  }
+  for (const root of ["fl_log", "fl_lifts"] as const) {
+    for (const [date, entries] of Object.entries(asRecord(parseJson(raw[root])))) {
+      if (!isDate(date) || !Array.isArray(entries)) continue;
+      for (const entry of entries) {
+        if (!entry || typeof entry !== "object") continue;
+        const id = entryId((entry as { id?: unknown }).id);
+        if (id) out.set(`${root}${SEP}${date}${SEP}${id}`, stableStringify(entry));
+      }
+    }
+  }
+  for (const row of asArray(parseJson(raw.fl_body))) {
+    if (!row || typeof row !== "object") continue;
+    const date = (row as { date?: unknown }).date;
+    if (typeof date === "string" && isDate(date)) out.set(`fl_body${SEP}${date}`, stableStringify(row));
+  }
+  for (const [date, amount] of Object.entries(asRecord(parseJson(raw.fl_water)))) {
+    if (isDate(date) && typeof amount === "number" && Number.isFinite(amount)) out.set(`fl_water${SEP}${date}`, stableStringify(amount));
+  }
+  for (const [date, names] of Object.entries(asRecord(parseJson(raw.fl_supp)))) {
+    if (isDate(date) && Array.isArray(names)) out.set(`fl_supp${SEP}${date}`, stableStringify(names));
+  }
+  for (const [date, kind] of Object.entries(asRecord(parseJson(raw.fl_day_kind)))) {
+    if (isDate(date) && (kind === "train" || kind === "cardio" || kind === "rest")) out.set(`fl_day_kind${SEP}${date}`, stableStringify(kind));
+  }
+  return out;
+}
+
+export function topFromCells(key: string, cells: readonly Queued[]): string {
+  if (key === "fl_log" || key === "fl_lifts") {
+    const log: Record<string, unknown[]> = {};
+    for (const cell of cells) {
+      if (cell.deleted || cell.value == null || !cell.key.startsWith(`${key}${SEP}`)) continue;
+      const date = cell.key.split(SEP)[1];
+      const entry = parseJson(cell.value);
+      if (!date || entry === undefined) continue;
+      (log[date] ||= []).push(entry);
+    }
+    for (const date of Object.keys(log)) log[date].sort((a, b) => Number((a as { id?: number }).id) - Number((b as { id?: number }).id));
+    return stableStringify(log);
+  }
+  if (key === "fl_body") {
+    const rows: unknown[] = [];
+    for (const cell of cells) {
+      if (cell.deleted || cell.value == null || !cell.key.startsWith(`fl_body${SEP}`)) continue;
+      const row = parseJson(cell.value);
+      if (row !== undefined) rows.push(row);
+    }
+    rows.sort((a, b) => String((a as { date?: string }).date).localeCompare(String((b as { date?: string }).date)));
+    return stableStringify(rows);
+  }
+  if (key === "fl_water" || key === "fl_supp" || key === "fl_day_kind") {
+    const obj: Record<string, unknown> = {};
+    for (const cell of cells) {
+      if (cell.deleted || cell.value == null || !cell.key.startsWith(`${key}${SEP}`)) continue;
+      const date = cell.key.split(SEP)[1];
+      const value = parseJson(cell.value);
+      if (date && value !== undefined) obj[date] = value;
+    }
+    return stableStringify(obj);
+  }
+  const cell = cells.find((item) => item.key === key && !item.deleted && item.value != null);
+  return cell?.value ?? "";
+}
+
+export function canonicalTop(key: string, raw: string | null): string {
+  const present = explode({ [key]: raw });
+  const cells = [...present.entries()].map(([itemKey, value]) => ({ key: itemKey, value, updatedAt: 0, deleted: false }));
+  return topFromCells(key, cells);
+}
+
+/** 同一键取较新的 updatedAt。时间相同保留 local，这样首次合并时本机刚盖上的时间不会被云端旧墓碑清掉。 */
+export function mergeCells(local: readonly Queued[], remote: readonly Queued[]): Queued[] {
+  const map = new Map<string, Queued>();
+  for (const item of remote) map.set(item.key, { ...item });
+  for (const item of local) {
+    const current = map.get(item.key);
+    if (!current || item.updatedAt >= current.updatedAt) map.set(item.key, { ...item });
+  }
+  return [...map.values()];
+}
+
+export function formatSyncTime(ms: number): string {
+  return new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
+}
+
+function emptyState(): Persisted {
+  return { token: null, email: null, bootstrapped: false, lastSyncAt: null, lastError: null, soft: false, queue: [], clocks: {} };
+}
+
+function loadState(storage: StorageLike): Persisted {
+  const parsed = parseJson(storage.getItem(SYNC_STATE_KEY));
+  const raw = asRecord(parsed);
+  const clocks: Record<string, Clock> = {};
+  for (const [key, value] of Object.entries(asRecord(raw.clocks))) {
+    const clock = asRecord(value);
+    if (!validSyncKey(key) || typeof clock.t !== "number") continue;
+    clocks[key] = { t: clock.t, d: clock.d === 1 ? 1 : 0, v: typeof clock.v === "string" ? clock.v : null };
+  }
+  const queue = asArray(raw.queue).map(asQueued).filter((item): item is Queued => !!item);
+  return {
+    token: typeof raw.token === "string" ? raw.token : null,
+    email: typeof raw.email === "string" ? raw.email : null,
+    bootstrapped: raw.bootstrapped === true,
+    lastSyncAt: typeof raw.lastSyncAt === "number" ? raw.lastSyncAt : null,
+    lastError: typeof raw.lastError === "string" ? raw.lastError : null,
+    soft: raw.soft === true,
+    queue,
+    clocks,
+  };
+}
+
+function asQueued(value: unknown): Queued | null {
+  const item = asRecord(value);
+  if (typeof item.key !== "string" || !validSyncKey(item.key) || typeof item.updatedAt !== "number") return null;
+  const deleted = item.deleted === true;
+  return { key: item.key, value: deleted || typeof item.value !== "string" ? null : item.value, updatedAt: item.updatedAt, deleted };
+}
+
+function saveState(storage: StorageLike, state: Persisted): void {
+  storage.setItem(SYNC_STATE_KEY, JSON.stringify(state));
+}
+
+function readRaw(storage: StorageLike): Record<string, string | null> {
+  const raw: Record<string, string | null> = {};
+  for (const key of TOP_KEYS) raw[key] = storage.getItem(key);
+  return raw;
+}
+
+function captureInto(state: Persisted, raw: Record<string, string | null>, now: number): void {
+  const present = explode(raw);
+  const seen = new Set<string>();
+  for (const [key, value] of present) {
+    seen.add(key);
+    const clock = state.clocks[key];
+    if (clock && clock.d === 0 && clock.v === value) continue;
+    state.queue = upsert(state.queue, { key, value, updatedAt: now, deleted: false });
+    state.clocks[key] = { t: now, d: 0, v: value };
+  }
+  for (const [key, clock] of Object.entries(state.clocks)) {
+    if (seen.has(key) || clock.d === 1) continue;
+    state.queue = upsert(state.queue, { key, value: null, updatedAt: now, deleted: true });
+    state.clocks[key] = { t: now, d: 1, v: null };
+  }
+}
+
+function upsert(queue: Queued[], item: Queued): Queued[] {
+  return [...queue.filter((queued) => queued.key !== item.key), item];
+}
+
+function cellsFromClocks(clocks: Record<string, Clock>): Queued[] {
+  return Object.entries(clocks).map(([key, clock]) => ({ key, value: clock.d ? null : clock.v, updatedAt: clock.t, deleted: clock.d === 1 }));
+}
+
+function clocksFrom(cells: readonly Queued[]): Record<string, Clock> {
+  const clocks: Record<string, Clock> = {};
+  for (const cell of cells) clocks[cell.key] = { t: cell.updatedAt, d: cell.deleted ? 1 : 0, v: cell.deleted ? null : cell.value };
+  return clocks;
+}
+
+function writeSnapshot(storage: StorageLike, cells: readonly Queued[], raw: Record<string, string | null>): Record<string, string | null> | null {
+  const patch: Record<string, string | null> = {};
+  let changed = false;
+  for (const key of TOP_KEYS) {
+    const next = topFromCells(key, cells);
+    if (canonicalTop(key, raw[key]) === next) continue;
+    if (next === "") storage.removeItem(key);
+    else storage.setItem(key, next);
+    patch[key] = next === "" ? null : next;
+    changed = true;
+  }
+  return changed ? patch : null;
+}
+
+function needsPush(merged: readonly Queued[], remote: Map<string, Queued>): Queued[] {
+  const out: Queued[] = [];
+  for (const item of merged) {
+    const current = remote.get(item.key);
+    if (!current) {
+      if (!item.deleted) out.push(item);
+      continue;
+    }
+    if (item.updatedAt > current.updatedAt || (item.updatedAt === current.updatedAt && (item.deleted !== current.deleted || item.value !== current.value))) out.push(item);
+  }
+  return out;
+}
+
+class ApiError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+export type EngineOptions = {
+  storage: StorageLike;
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+  online?: () => boolean;
+  onApply?: (patch: Record<string, string | null>) => void;
+};
+
+export class SyncEngine {
+  private timer = 0;
+  private flying: Promise<void> | null = null;
+  private again = false;
+  private syncing = false;
+  private subs = new Set<(status: SyncStatus) => void>();
+  constructor(private opts: EngineOptions) {}
+
+  private storage() { return this.opts.storage; }
+  private now() { return this.opts.now ? this.opts.now() : Date.now(); }
+  private online() { return this.opts.online ? this.opts.online() : typeof navigator === "undefined" || navigator.onLine !== false; }
+  private fetchImpl() { return this.opts.fetchImpl ?? fetch; }
+
+  status(): SyncStatus {
+    const state = loadState(this.storage());
+    let phase: SyncStatus["phase"] = "off";
+    if (state.token) {
+      if (this.syncing) phase = "syncing";
+      else if (state.lastError && !state.soft) phase = "error";
+      else if (state.queue.length > 0 || !this.online()) phase = "pending";
+      else phase = "ok";
+    }
+    return {
+      loggedIn: !!state.token,
+      email: state.token ? state.email : null,
+      phase,
+      lastSyncAt: state.lastSyncAt,
+      lastError: state.lastError,
+      queued: state.queue.length,
+    };
+  }
+
+  subscribe(fn: (status: SyncStatus) => void): () => void {
+    this.subs.add(fn);
+    fn(this.status());
+    return () => this.subs.delete(fn);
+  }
+
+  private emit() { const status = this.status(); for (const fn of this.subs) fn(status); }
+
+  schedule() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => { this.timer = 0; void this.sync(); }, 1500) as unknown as number;
+  }
+
+  cancelSchedule() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = 0;
+  }
+
+  sync(): Promise<void> {
+    if (this.flying) { this.again = true; return this.flying; }
+    const run = async () => {
+      let n = 0;
+      do { this.again = false; await this.once(); n += 1; } while (this.again && n < 3);
+    };
+    this.flying = run().finally(() => { this.flying = null; });
+    return this.flying;
+  }
+
+  async sendCode(email: string): Promise<void> {
+    await this.request("/auth/send", { method: "POST", body: { email } });
+  }
+
+  async login(email: string, code: string): Promise<void> {
+    const json = await this.request("/auth/verify", { method: "POST", body: { email, code } });
+    const state = loadState(this.storage());
+    const nextEmail = String(json.email || email).trim().toLowerCase();
+    if (state.email && state.email !== nextEmail) {
+      state.clocks = {};
+      state.queue = [];
+      state.bootstrapped = false;
+    }
+    state.token = String(json.token || "");
+    state.email = nextEmail;
+    state.lastError = null;
+    state.soft = false;
+    if (!state.token) throw new ApiError("登录失败", 500);
+    saveState(this.storage(), state);
+    this.emit();
+    await this.sync();
+  }
+
+  async logout(): Promise<void> {
+    const token = loadState(this.storage()).token;
+    if (token) { try { await this.request("/auth/logout", { method: "POST", token, body: {} }); } catch { /* 本地照样退出 */ } }
+    const state = loadState(this.storage());
+    state.token = null;
+    state.lastError = null;
+    state.soft = false;
+    saveState(this.storage(), state);
+    this.emit();
+  }
+
+  async deleteAccount(): Promise<void> {
+    const token = loadState(this.storage()).token;
+    if (!token) return;
+    await this.request("/account", { method: "DELETE", token });
+    saveState(this.storage(), emptyState());
+    this.emit();
+  }
+
+  private async once(): Promise<void> {
+    let state = loadState(this.storage());
+    if (!state.token && !state.bootstrapped) return;
+    captureInto(state, readRaw(this.storage()), this.now());
+    saveState(this.storage(), state);
+    if (!state.token) { this.emit(); return; }
+    if (!this.online()) {
+      state.lastError = "网络不可用，更改会在联网后同步";
+      state.soft = true;
+      saveState(this.storage(), state);
+      this.emit();
+      return;
+    }
+    this.syncing = true;
+    this.emit();
+    try {
+      const token = state.token;
+      const sending = state.queue.map((item) => ({ ...item }));
+      if (sending.length) await this.put(token, sending);
+      state = loadState(this.storage());
+      const sent = new Map(sending.map((item) => [item.key, item.updatedAt]));
+      state.queue = state.queue.filter((item) => (sent.get(item.key) ?? -1) < item.updatedAt);
+      captureInto(state, readRaw(this.storage()), this.now());
+      saveState(this.storage(), state);
+      const remote = await this.get(token);
+      state = loadState(this.storage());
+      const merged = mergeCells(cellsFromClocks(state.clocks), remote);
+      const patch = writeSnapshot(this.storage(), merged, readRaw(this.storage()));
+      state.clocks = clocksFrom(merged);
+      state.bootstrapped = true;
+      state.lastSyncAt = this.now();
+      state.lastError = null;
+      state.soft = false;
+      state.queue = needsPush(merged, new Map(remote.map((item) => [item.key, item])));
+      saveState(this.storage(), state);
+      if (patch) this.opts.onApply?.(patch);
+      if (state.queue.length) {
+        const more = state.queue.map((item) => ({ ...item }));
+        await this.put(token, more);
+        const after = loadState(this.storage());
+        const sentMore = new Map(more.map((item) => [item.key, item.updatedAt]));
+        after.queue = after.queue.filter((item) => (sentMore.get(item.key) ?? -1) < item.updatedAt);
+        after.lastError = null;
+        after.soft = false;
+        saveState(this.storage(), after);
+      }
+    } catch (error) {
+      const current = loadState(this.storage());
+      const status = error instanceof ApiError ? error.status : 0;
+      if (status === 401) {
+        current.token = null;
+        current.lastError = "登录已失效，请重新登录";
+        current.soft = false;
+      } else if (status === 0) {
+        current.lastError = "网络不可用，更改会在联网后同步";
+        current.soft = true;
+      } else {
+        current.lastError = error instanceof Error && error.message ? error.message : "同步失败，稍后再试";
+        current.soft = false;
+      }
+      saveState(this.storage(), current);
+    } finally {
+      this.syncing = false;
+      this.emit();
+    }
+  }
+
+  private async put(token: string, items: Queued[]): Promise<void> {
+    for (let i = 0; i < items.length; i += 400) await this.request("/sync", { method: "PUT", token, body: { items: items.slice(i, i + 400) } });
+  }
+
+  private async get(token: string): Promise<Queued[]> {
+    const json = await this.request("/sync", { method: "GET", token });
+    return asArray(json.items).map(asQueued).filter((item): item is Queued => !!item);
+  }
+
+  private async request(path: string, opts: { method: string; token?: string; body?: unknown }): Promise<Record<string, unknown>> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl()(`${API_BASE}${path}`, {
+        method: opts.method,
+        headers: {
+          ...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
+          ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
+        },
+        body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      });
+    } catch {
+      throw new ApiError("网络不可用，更改会在联网后同步", 0);
+    }
+    let json: Record<string, unknown> = {};
+    try { json = asRecord(await response.json()); } catch { json = {}; }
+    if (!response.ok) throw new ApiError(typeof json.error === "string" ? json.error : "同步失败，稍后再试", response.status);
+    return json;
+  }
+}
+
+export function createSyncEngine(opts: EngineOptions): SyncEngine {
+  return new SyncEngine(opts);
+}
+
+let shared: SyncEngine | null = null;
+
+export function getEngine(): SyncEngine {
+  if (!shared) {
+    shared = createSyncEngine({
+      storage: {
+        getItem: (key) => localStorage.getItem(key),
+        setItem: (key, value) => localStorage.setItem(key, value),
+        removeItem: (key) => localStorage.removeItem(key),
+      },
+      onApply(patch) {
+        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_APPLY_EVENT, { detail: patch }));
+      },
+    });
+  }
+  return shared;
+}
+
+export function syncSendCode(email: string) { return getEngine().sendCode(email); }
+export function syncLogin(email: string, code: string) { return getEngine().login(email, code); }
+export function syncLogout() { return getEngine().logout(); }
+export function syncDeleteAccount() { return getEngine().deleteAccount(); }
+export function syncNow() { return getEngine().sync(); }
+export function subscribeSync(fn: (status: SyncStatus) => void) { return getEngine().subscribe(fn); }
+
+export function installCloudSync(): () => void {
+  const engine = getEngine();
+  const off = onLocalDataChanged(() => engine.schedule());
+  const onVis = () => { if (document.visibilityState === "visible") void engine.sync(); };
+  const onOn = () => { void engine.sync(); };
+  document.addEventListener("visibilitychange", onVis);
+  window.addEventListener("online", onOn);
+  // 等本轮迁移和首次 save 落盘后再同步，避免把迁移前的资料传上去。
+  const start = window.setTimeout(() => { void engine.sync(); }, 0);
+  return () => {
+    off();
+    window.clearTimeout(start);
+    engine.cancelSchedule();
+    document.removeEventListener("visibilitychange", onVis);
+    window.removeEventListener("online", onOn);
+  };
+}

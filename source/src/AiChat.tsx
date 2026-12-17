@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import { Text } from "grok/canvas";
-import { COMMON_FOODS, SHORTCUTS, hitFromShortcut, looksLikeLabel, offToFood, recallBarcode, rememberBarcode, type BarHit } from "./commonFoods";
+import { COMMON_FOODS, SHORTCUTS, hitFromShortcut, looksLikeLabel, recallBarcode, rememberBarcode, type BarHit } from "./commonFoods";
+import { contributeBarcode, lookupBarcode, syncToken, toPer100 } from "./barcodeLookup";
 import { MEALS, type Food } from "./logic";
 import { addLocalHit, buildChatMessages, callAiRaw, entriesFromPending, fallbackTurn, loadAi, looksLikeApiKey, newPendingId, pendingFromHit, pendingFromPhoto, pendingToFood, per100, resolveTurn, scalePending, upsertPending, withBase, PHOTO_SYS, type PendingFood } from "./aiChat";
 import { portionFromName } from "./parseMeal";
@@ -8,7 +9,7 @@ import { portionFromName } from "./parseMeal";
 const MEAL_C: Record<string, string> = { "早餐": "#f0c85a", "训练后": "#ff7aa2", "午餐": "#e2b6f2", "晚餐": "#d08ae0", "加餐": "#ffb086" };
 
 type Msg = { id: string; role: "user" | "assistant"; text: string };
-type BarFood = { n: string; k: number; p: number; c: number; f: number; g: number; u: string; t?: string; mine?: boolean };
+type BarFood = { n: string; k: number; p: number; c: number; f: number; g: number; u: string; t?: string; mine?: boolean; servingG?: number };
 
 const downscale = (file: File): Promise<string> => new Promise((res, rej) => {
   const u = URL.createObjectURL(file);
@@ -53,7 +54,7 @@ function answerKnown(text: string): string {
   return `${food.name}大约每100g ${Math.round(food.k)} kcal，蛋白 ${food.p}g、碳水 ${food.c}g、脂肪 ${food.f}g。这是内置估算，没有写入饮食记录。`;
 }
 
-export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, onRemember, compact = false, slim = false, foods = [] }: {
+export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, onRemember, compact = false, slim = false, buryTools = false, foods = [] }: {
   date: string;
   meal: string;
   today: string;
@@ -65,6 +66,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   compact?: boolean;
   slim?: boolean;
   foods?: readonly Food[];
+  buryTools?: boolean;
 }) {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [pending, setPending] = useState<PendingFood[]>(loadPending);
@@ -73,6 +75,8 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   const [err, setErr] = useState("");
   const [code, setCode] = useState("");
   const [bf, setBf] = useState<BarFood | null>(null);
+  const [missCode, setMissCode] = useState("");
+  const [barDraft, setBarDraft] = useState({ n: "", k: "", p: "", c: "", f: "", basis: "100g", g: "100" });
   const [scan, setScan] = useState(false);
   const [foodsOpen, setFoodsOpen] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
@@ -197,30 +201,34 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   };
 
   const showBar = (food: BarHit, note: string) => {
-    setBf({ ...food, g: 100, u: "100g", t: "条码" });
+    setBf({ ...food, g: food.servingG || 100, u: "100g", t: "条码", servingG: food.servingG });
     pushBot(note);
   };
   const lookup = async (c: string) => {
     const cc = c.replace(/\D/g, "");
     if (cc.length < 8) { if (cc) setErr("条码至少要 8 位，没有添加。"); return; }
-    setErr(""); setBf(null); setBusy(true);
-    const local = recallBarcode(cc);
-    if (local) { showBar(local, `条码 ${cc}：${local.n}，每100g约 ${Math.round(local.k)} kcal。放入待添加后，点确认才会写入。`); setBusy(false); return; }
-    const urls = [`https://world.openfoodfacts.org/api/v2/product/${cc}.json`, `https://cn.openfoodfacts.org/api/v2/product/${cc}.json`];
+    setErr(""); setBf(null); setMissCode(""); setBusy(true);
     try {
-      let food: BarHit | null = null;
-      for (const url of urls) {
-        try {
-          const r = await fetch(url);
-          if (!r.ok) continue;
-          food = offToFood(await r.json());
-          if (food) break;
-        } catch { /* try the next catalog */ }
+      const found = await lookupBarcode(cc);
+      if (!found.food) {
+        setMissCode(cc);
+        setErr(`没有查到条码 ${cc} 的营养数据，没有添加。可以拍营养成分表，或手动补充。不会记成 0 千卡。`);
+        pushBot(`没有查到条码 ${cc}。`);
+        return;
       }
-      if (!food) { setErr(`没有查到条码 ${cc} 的营养数据，没有添加。可以拍营养成分表，或手动补充。不会记成 0 千卡。`); pushBot(`没有查到条码 ${cc}。`); return; }
-      rememberBarcode(cc, food);
-      showBar(food, `查到「${food.n}」，每100g约 ${Math.round(food.k)} kcal。点放入待添加，再确认才会写入。`);
+      if (found.from !== "local") rememberBarcode(cc, found.food);
+      const where = found.from === "local" ? "本机" : found.from === "cloud" ? "共享库" : "公开食物库";
+      const portion = found.food.servingG ? `，每份 ${found.food.servingG}g` : "";
+      showBar(found.food, `条码 ${cc}（${where}）：${found.food.n}，每100g约 ${Math.round(found.food.k)} kcal${portion}。放入待添加后，点确认才会写入。`);
     } finally { setBusy(false); }
+  };
+  const saveBarcode = async () => {
+    const hit = toPer100({ n: barDraft.n.trim(), k: parseFloat(barDraft.k) || 0, p: parseFloat(barDraft.p) || 0, c: parseFloat(barDraft.c) || 0, f: parseFloat(barDraft.f) || 0 }, barDraft.basis === "serving" ? "serving" : "100g", parseFloat(barDraft.g) || null);
+    if (!missCode || !hit) { setErr("请填写名称和营养，不能记成 0 千卡。"); return; }
+    rememberBarcode(missCode, hit);
+    const note = await contributeBarcode(missCode, { n: barDraft.n.trim(), k: parseFloat(barDraft.k) || 0, p: parseFloat(barDraft.p) || 0, c: parseFloat(barDraft.c) || 0, f: parseFloat(barDraft.f) || 0 }, syncToken(), barDraft.basis === "serving" ? "serving" : "100g", parseFloat(barDraft.g) || null);
+    showBar(hit, `已把 ${hit.n} 存成条码 ${missCode}，按每100g。${note || "未登录时只存在本机。"}`);
+    setMissCode("");
   };
 
   const stopCam = () => { stopRef.current?.(); stopRef.current = null; setScan(false); };
@@ -250,10 +258,12 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
 
   const addBarcode = () => {
     if (!bf) return;
+    const grams = bf.servingG && bf.servingG > 0 ? bf.servingG : 100;
+    const scale = grams / 100;
     const item = upsertPending(pending, {
-      id: newPendingId(), name: bf.n, grams: 100, kcal: bf.k, protein: bf.p, carbs: bf.c, fat: bf.f, meal, source: "barcode",
+      id: newPendingId(), name: bf.n, grams, kcal: bf.k * scale, protein: bf.p * scale, carbs: bf.c * scale, fat: bf.f * scale, meal, source: "barcode",
       baseGrams: 100, baseKcal: bf.k, baseProtein: bf.p, baseCarbs: bf.c, baseFat: bf.f,
-    }) ;
+    });
     setPending(item);
     pushBot(`「${bf.n}」放进待添加了。点确认添加才会写入 ${date}。`);
   };
@@ -265,7 +275,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   const photoPick = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onPhoto(f); };
   return (
     <div data-testid="ai-chat" style={{ border: compact ? "none" : "1px solid #5c3c48", borderRadius: compact ? 0 : 16, padding: compact ? 0 : 12, display: "flex", flexDirection: "column", gap: 10, background: compact ? "transparent" : "#1c1218" }}>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+      <div className={buryTools ? "ct-bury" : undefined} style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         <label style={lab}>拍照<input data-testid="photo-camera" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>
         <label style={{ ...lab, background: "#24161c" }}>从相册选<input data-testid="photo-album" type="file" accept="image/*" style={{ display: "none" }} onChange={photoPick} /></label>
       </div>
@@ -286,8 +296,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
       {err && <div data-testid="ai-error" role="alert" style={{ color: "#ffb020", fontSize: 14 }}>{err}</div>}
       {pending.length > 0 && (
         <div data-testid="ai-pending" className="ct-pend" onPointerDown={(e) => { const t = e.target as HTMLElement; if (t.closest?.("[data-testid=ai-confirm]")) return; arm(); }}>
-          <div style={{ color: "#fff", fontWeight: 700 }}>{`待添加 ${pending.length} 样 · ${date} · 约 ${kcal} kcal`}</div>
-          <div style={{ color: "#8e8e93", fontSize: 12 }}>还没写入饮食记录。克数改动会按原估算比例缩放。同名食物只会留一条。</div>
+          <div style={{ color: "#fff", fontWeight: 700 }}>{`待添加 ${pending.length} 样 · 约 ${kcal} kcal`}</div>
           {pending.map((p) => (
             <div key={p.id} data-testid={`pend-${p.name}`} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
               <span style={{ flex: "1 1 140px", color: "#fff", fontSize: 15 }}>{p.name}<span style={{ color: p.missing ? "#ffb020" : "#8e8e93", fontSize: 12 }}>{p.missing ? " · 营养未识别，请补充" : ` · ${p.source === "barcode" ? "条码" : p.source === "table" ? "内置" : "估算"} · 这份 ${Math.round(p.kcal)} kcal · 蛋白 ${p.protein.toFixed(1)} · 碳水 ${p.carbs.toFixed(1)} · 脂肪 ${p.fat.toFixed(1)} · 约 ${per100(p)}/100g`}</span></span>
@@ -328,13 +337,26 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
       {!compact && <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         <button type="button" data-testid="ai-send" disabled={busy} onClick={() => sendText(txt)} style={{ minHeight: 44, padding: "0 16px", borderRadius: 12, border: "none", background: "#e3b34c", color: "#1a1008", fontWeight: 700, fontSize: 16, opacity: busy ? 0.6 : 1 }}>发送</button>
         <label style={lab}>拍照识标签<input data-testid="photo-input" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>
-        <button type="button" onClick={() => scan ? stopCam() : startCam()} style={{ ...lab, background: "#24161c" }}>{scan ? "停止扫码" : "扫条码"}</button>
+        <button type="button" data-testid="scan-btn" onClick={() => scan ? stopCam() : startCam()} style={{ ...lab, background: "#24161c" }}>{scan ? "停止扫码" : "扫条码"}</button>
         <label style={{ ...lab, background: "#24161c" }}>相册条码<input data-testid="barcode-file" type="file" accept="image/*" style={{ display: "none" }} onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; readBarcodeFile(f).then((c) => { if (c) { setCode(c.replace(/\D/g, "")); lookup(c); } else setErr("这张图里没有认出条码。可以改拍营养成分表，或手动输入。"); }); }} /></label>
       </div>}
       {scan && <video ref={vid} playsInline muted style={{ width: "100%", maxHeight: 240, borderRadius: 10, background: "#000" }} />}
       {!compact && <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end" }}>
         <label style={{ display: "flex", flexDirection: "column", gap: 4, flex: "1 1 140px" }}><span style={{ color: "#8e8e93", fontSize: 13 }}>手动输入条码</span><input data-testid="barcode-code" inputMode="numeric" value={code} onChange={(e: ChangeEvent<HTMLInputElement>) => setCode(e.target.value.replace(/\D/g, ""))} placeholder="6959909102831" style={{ minHeight: 44, borderRadius: 10, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16, padding: "0 10px" }} /></label>
         <button type="button" data-testid="barcode-lookup" onClick={() => lookup(code)} style={{ ...lab, background: "#24161c" }}>查询</button>
+      </div>}
+      {missCode && <div data-testid="barcode-miss" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <Text>{`条码 ${missCode} 还没有营养。按每100g填写；如果标签是每份，选每份并写克数，会换算成每100g再保存。`}</Text>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, flex: "1 1 140px" }}><span style={{ color: "#8e8e93", fontSize: 13 }}>名称</span><input aria-label="条码食物名称" value={barDraft.n} onChange={(e: ChangeEvent<HTMLInputElement>) => setBarDraft({ ...barDraft, n: e.target.value })} style={{ minHeight: 44, borderRadius: 10, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16, padding: "0 10px" }} /></label>
+          {([["k", "热量"], ["p", "蛋白"], ["c", "碳水"], ["f", "脂肪"]] as const).map(([key, lab]) => <label key={key} style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={{ color: "#8e8e93", fontSize: 13 }}>{lab}</span><input aria-label={`条码${lab}`} inputMode="decimal" value={barDraft[key]} onChange={(e: ChangeEvent<HTMLInputElement>) => setBarDraft({ ...barDraft, [key]: e.target.value })} style={{ width: 72, minHeight: 44, borderRadius: 10, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 }} /></label>)}
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <button type="button" aria-pressed={barDraft.basis === "100g"} onClick={() => setBarDraft({ ...barDraft, basis: "100g" })} style={{ ...lab, background: barDraft.basis === "100g" ? "#e3b34c" : "#24161c", color: barDraft.basis === "100g" ? "#1a1008" : "#fff" }}>每100g</button>
+          <button type="button" aria-pressed={barDraft.basis === "serving"} onClick={() => setBarDraft({ ...barDraft, basis: "serving" })} style={{ ...lab, background: barDraft.basis === "serving" ? "#e3b34c" : "#24161c", color: barDraft.basis === "serving" ? "#1a1008" : "#fff" }}>每份</button>
+          {barDraft.basis === "serving" && <input aria-label="每份克数" inputMode="decimal" value={barDraft.g} onChange={(e: ChangeEvent<HTMLInputElement>) => setBarDraft({ ...barDraft, g: e.target.value })} style={{ width: 80, minHeight: 44, borderRadius: 10, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 }} />}
+          <button type="button" onClick={saveBarcode} style={{ ...lab, background: "#24161c" }}>存成这条条码</button>
+        </div>
       </div>}
       {bf && <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <Text>{`${bf.n} · 每100g ${Math.round(bf.k)} kcal · 蛋白 ${bf.p}g · 碳水 ${bf.c}g · 脂肪 ${bf.f}g`}</Text>
