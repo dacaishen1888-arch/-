@@ -4,7 +4,7 @@ import { COMMON_FOODS, SHORTCUTS, hitFromShortcut, looksLikeLabel, recallBarcode
 import { contributeBarcode, lookupBarcode, syncToken, toPer100 } from "./barcodeLookup";
 import { MEALS, type Food } from "./logic";
 import { AiNeedConnect, aiRoute, chat } from "./aiClient";
-import { addLocalHit, buildChatMessages, dedupeSentences, entriesFromPending, fallbackTurn, loadAi, looksLikeApiKey, newPendingId, pendingFromHit, pendingFromPhoto, pendingToFood, per100, resolveTurn, scalePending, upsertPending, withBase, PHOTO_SYS, type PendingFood } from "./aiChat";
+import { addLocalHit, buildChatMessages, dedupeSentences, entriesFromPending, fallbackTurn, loadAi, loadTalk, looksLikeApiKey, newPendingId, pendingFromHit, pendingFromPhoto, pendingToFood, per100, resolveTurn, saveTalk, scalePending, upsertPending, withBase, PHOTO_SYS, type PendingFood, type ReplyFormat } from "./aiChat";
 import { portionFromName } from "./parseMeal";
 
 const MEAL_C: Record<string, string> = { "早餐": "#f0c85a", "训练后": "#ff7aa2", "午餐": "#e2b6f2", "晚餐": "#d08ae0", "加餐": "#ffb086" };
@@ -72,7 +72,8 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   foods?: readonly Food[];
   buryTools?: boolean;
 }) {
-  const [messages, setMessages] = useState<Msg[]>([]);
+  const [messages, setMessages] = useState<Msg[]>(() => loadTalk().messages);
+  const [format, setFormat] = useState<ReplyFormat | "">(() => loadTalk().format);
   const [pending, setPending] = useState<PendingFood[]>(loadPending);
   const [txt, setTxt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -94,6 +95,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   dateRef.current = date;
 
   useEffect(() => { try { sessionStorage.setItem("ct_ai_pending_v27", JSON.stringify(pending)); } catch { /* ignore */ } }, [pending]);
+  useEffect(() => { saveTalk(messages, format); }, [messages, format]);
   useEffect(() => { box.current?.scrollTo({ top: box.current.scrollHeight }); }, [messages, busy]);
   useEffect(() => () => stopRef.current?.(), []);
 
@@ -105,8 +107,9 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
       return [...m, { id: newPendingId(), role: "assistant", text: clean }];
     });
   };
-  const applyTurn = (turn: { pending: PendingFood[]; reply: string; date: string | null; intent: string; error?: string }) => {
+  const applyTurn = (turn: { pending: PendingFood[]; reply: string; date: string | null; intent: string; error?: string; format?: ReplyFormat; lock?: boolean }) => {
     if (turn.error) setErr(`${turn.error}。饮食记录没有改动。`);
+    if (turn.lock && turn.format) setFormat(turn.format);
     setPending(turn.pending);
     if (turn.date && turn.intent !== "chat") { dateRef.current = turn.date; setDate(turn.date); }
     if (turn.intent !== "chat") {
@@ -135,7 +138,8 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
           pushBot(answerKnown(shown, route === "need-qwen"));
           return;
         }
-        const fb = fallbackTurn(pendingRef.current, shown, today, foods);
+        const pref = format ? { format } : undefined;
+        const fb = fallbackTurn(pendingRef.current, shown, today, foods, pref);
         if (fb) { applyTurn(fb); return; }
         if (route === "need-qwen") { blocked("连接千问账号后可用"); return; }
         if (route === "need-zhipu") { blocked("还没有可用的模型。请连接千问账号，或在 AI 服务里填写智谱 Key。"); return; }
@@ -147,10 +151,12 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
       const hist = messages.map((m) => ({ role: m.role, content: m.text }));
       const result = await chat({ messages: buildChatMessages(pendingRef.current, hist, shown), timeoutMs: 25000 });
       if (result.notice) setErr(result.notice);
-      applyTurn(resolveTurn(pendingRef.current, shown, result.text, today, foods));
+      const pref = format ? { format } : undefined;
+      applyTurn(resolveTurn(pendingRef.current, shown, result.text, today, foods, pref));
     } catch (e) {
       if (e instanceof AiNeedConnect) { blocked("连接千问账号后可用"); return; }
-      const fb = fallbackTurn(pendingRef.current, shown, today, foods);
+      const pref = format ? { format } : undefined;
+      const fb = fallbackTurn(pendingRef.current, shown, today, foods, pref);
       if (fb) { applyTurn({ ...fb, reply: `模型暂时不可用，已改用内置食物表。${fb.reply}` }); return; }
       const msg = e instanceof Error ? e.message : "出错了";
       setErr(msg);
