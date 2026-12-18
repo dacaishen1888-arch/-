@@ -38,11 +38,7 @@ function answerTrain(text: string): string {
 }
 
 const markSvg = (
-  <svg width="18" height="18" viewBox="0 0 32 32" aria-hidden="true">
-    <defs><linearGradient id="ctCoach" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#fff6ea" /><stop offset="0.5" stopColor="#e3b34c" /><stop offset="1" stopColor="#d4376c" /></linearGradient></defs>
-    <circle cx="16" cy="16" r="11" fill="none" stroke="url(#ctCoach)" strokeWidth="1.6" />
-    <path fill="url(#ctCoach)" d="M16 6l1.5 6 6.2 1.5-6.2 1.6L16 21.4 14.5 15 8.3 13.5 14.5 12z" />
-  </svg>
+  <svg width="15" height="20" viewBox="92 34 328 446" aria-hidden="true"><defs><linearGradient id="ctCoachFlame" x1="0.2" y1="0" x2="0.75" y2="1"><stop offset="0" stopColor="#f6dc9f" /><stop offset="0.38" stopColor="#e0aa4e" /><stop offset="0.72" stopColor="#cf6a55" /><stop offset="1" stopColor="#a81f56" /></linearGradient><linearGradient id="ctCoachFacet" x1="0.45" y1="0" x2="0.9" y2="1"><stop offset="0" stopColor="#d94f70" /><stop offset="1" stopColor="#7e1746" /></linearGradient><linearGradient id="ctCoachCore" x1="0.35" y1="0" x2="0.65" y2="1"><stop offset="0" stopColor="#fff8e2" /><stop offset="0.6" stopColor="#ffd27d" /><stop offset="1" stopColor="#ff9a5a" /></linearGradient></defs><path d="M274 54C294 140 400 198 400 318C400 404 338 460 256 460C174 460 112 404 112 318C112 250 150 204 188 154C196 204 216 232 240 250C230 180 242 108 274 54Z" fill="url(#ctCoachFlame)" /><path d="M274 54C320 150 400 210 400 318C400 404 338 460 256 460C302 378 308 298 293 212C285 156 280 104 274 54Z" fill="url(#ctCoachFacet)" opacity="0.66" /><g transform="translate(256 446) scale(0.84 0.88) translate(-256 -446)"><path d="M256 232C284 284 328 312 328 368C328 418 297 446 256 446C215 446 184 418 184 368C184 328 213 298 232 268C238 298 248 314 259 324C252 292 250 262 256 232Z" fill="url(#ctCoachCore)" /></g></svg>
 );
 const xSvg = <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>;
 const trashSvg = <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6 4.5V3.2h4V4.5M4.2 4.5l.6 8.2h6.4l.6-8.2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>;

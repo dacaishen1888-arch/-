@@ -12,7 +12,7 @@ import { LoginScreen } from "./loginScreen";
 import { requireLogin } from "./requireLogin";
 import { AccountSync, SyncDot, useSyncStatus } from "./accountSync";
 import { DayBoard, DayFigures, Sheet, dayTone, leadingBlanks, monthDates, shiftMonth, type CalCell } from "./dayBoard";
-import { installCloudSync, noteLiftEntriesDeleted, noteLogEntriesDeleted, restoreLogEntries, SYNC_APPLY_EVENT } from "./sync";
+import { canonicalTop, installCloudSync, noteLiftEntriesDeleted, noteLogEntriesDeleted, restoreLogEntries, SYNC_APPLY_EVENT } from "./sync";
 import { noteLocalDataChanged } from "./syncBus";
 import { applyProposal, inferTdee, parseAdaptUndo, parseGoalPace, proposeWeek, type AdaptUndo, type GoalPace } from "./adaptive";
 import { cycleCaption, leanMass, parseCarbRules, partLabel, tierOf, PARTS, type CarbRules, type CarbTier, type TrainPart } from "./logic";
@@ -1016,7 +1016,16 @@ const INK = "#1a1008";
 const MEAL_I: Record<string, string> = { "早餐": "🌅", "训练后": "💪", "午餐": "☀️", "晚餐": "🌙", "加餐": "🍎" };
 
 function load<T>(key: string, def: T): T { try { const s = localStorage.getItem(key); return s ? (JSON.parse(s) as T) : def; } catch (e) { return def; } }
-function save(key: string, v: unknown): void { try { localStorage.setItem(key, JSON.stringify(v)); noteLocalDataChanged(); } catch (e) { /* ignore */ } }
+function save(key: string, v: unknown): void {
+  try {
+    const next = JSON.stringify(v);
+    // 同步把云端资料刷回界面后，保存 effect 会把同一份内容再写一遍；
+    // 内容没变就不要再触发同步，避免界面刷新和同步互相回环。
+    if (canonicalTop(key, localStorage.getItem(key)) === canonicalTop(key, next)) return;
+    localStorage.setItem(key, next);
+    noteLocalDataChanged();
+  } catch (e) { /* ignore */ }
+}
 function initialSupp(): SuppItem[] {
   const stored = load<SuppItem[]>("fl_supp_list", DEF_SUPP);
   try {
@@ -2404,7 +2413,7 @@ export default function App() {
       {mineUndo ? <div key={mineUndo.n} className="ct-atoast" role="status" aria-live="polite" data-testid="mine-undo"><span>{`已删除 ${mineUndo.food.n}`}</span><button type="button" onClick={undoMyFood}>撤销</button></div> : trash ? <div key={trash.n} className="ct-atoast" role="status" aria-live="polite" data-testid="undo-toast"><span>{`已删除 ${trash.e.name}`}</span><button type="button" onClick={() => { const back = trash.e; setTrash(null); undoKind.current = ""; window.clearTimeout(undoTim.current); restoreLogEntries(date, [back]); setLog((L: Record<string, Entry[]>) => ({ ...L, [date]: [...(L[date] || []), back] })); }}>撤销</button></div> : aT ? <div key={aT.n} className="ct-atoast" role="status" aria-live="polite" data-testid="undo-toast"><span>{aT.t}</span><button type="button" onClick={undoAT}>撤销</button></div> : null}
       {msg && !aT && !mineUndo && !trash && <div style={{ position: "fixed", left: "50%", transform: "translateX(-50%)", bottom: "calc(120px + env(safe-area-inset-bottom) * 0.5)", zIndex: 60, background: "#1f1f1f", color: "#fff", border: "1px solid #34373c", padding: "10px 16px", borderRadius: 12, fontSize: 15 }}>{msg}</div>}
       {shot && <div className="ct-shot" data-share-hide="1" role="dialog" aria-label="长图预览"><img src={shot.url} alt="页面长图" /><p>长按图片可以保存到相册</p><div><a href={shot.url} download={shot.name}>下载</a><button type="button" onClick={() => { URL.revokeObjectURL(shot.url); setShot(null); }}>关闭</button></div></div>}
-      {aiFloat && createPortal(<button type="button" className={`ct-ai-fab${aiOpen ? " is-open" : ""}`} data-testid="ai-fab" aria-label={aiOpen ? "关闭 AI 对话" : "打开 AI 对话"} onClick={() => setAiOpen((open) => !open)}>{aiOpen ? <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" stroke="#f6e7c1" strokeWidth="2.2" strokeLinecap="round" /></svg> : <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="ctFabSpark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#fff6ea" /><stop offset="0.48" stopColor="#e3b34c" /><stop offset="1" stopColor="#d4376c" /></linearGradient></defs><circle cx="16" cy="16" r="11" fill="none" stroke="url(#ctFabSpark)" strokeWidth="1.5" /><path fill="url(#ctFabSpark)" d="M16 5.2l1.7 6.5 6.6 1.6-6.6 1.7L16 22.4l-1.7-7.4-6.6-1.7 6.6-1.6z" /><circle cx="16" cy="13.3" r="1.3" fill="#fffaf2" /></svg>}</button>, document.body)}
+      {aiFloat && createPortal(<button type="button" className={`ct-ai-fab${aiOpen ? " is-open" : ""}`} data-testid="ai-fab" aria-label={aiOpen ? "关闭 AI 对话" : "打开 AI 对话"} onClick={() => setAiOpen((open) => !open)}>{aiOpen ? <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" stroke="#f6e7c1" strokeWidth="2.2" strokeLinecap="round" /></svg> : <svg width="23" height="31" viewBox="92 34 328 446" aria-hidden="true"><defs><linearGradient id="ctFabFlame" x1="0.2" y1="0" x2="0.75" y2="1"><stop offset="0" stopColor="#f6dc9f" /><stop offset="0.38" stopColor="#e0aa4e" /><stop offset="0.72" stopColor="#cf6a55" /><stop offset="1" stopColor="#a81f56" /></linearGradient><linearGradient id="ctFabFacet" x1="0.45" y1="0" x2="0.9" y2="1"><stop offset="0" stopColor="#d94f70" /><stop offset="1" stopColor="#7e1746" /></linearGradient><linearGradient id="ctFabCore" x1="0.35" y1="0" x2="0.65" y2="1"><stop offset="0" stopColor="#fff8e2" /><stop offset="0.6" stopColor="#ffd27d" /><stop offset="1" stopColor="#ff9a5a" /></linearGradient></defs><path d="M274 54C294 140 400 198 400 318C400 404 338 460 256 460C174 460 112 404 112 318C112 250 150 204 188 154C196 204 216 232 240 250C230 180 242 108 274 54Z" fill="url(#ctFabFlame)" /><path d="M274 54C320 150 400 210 400 318C400 404 338 460 256 460C302 378 308 298 293 212C285 156 280 104 274 54Z" fill="url(#ctFabFacet)" opacity="0.66" /><g transform="translate(256 446) scale(0.84 0.88) translate(-256 -446)"><path d="M256 232C284 284 328 312 328 368C328 418 297 446 256 446C215 446 184 418 184 368C184 328 213 298 232 268C238 298 248 314 259 324C252 292 250 262 256 232Z" fill="url(#ctFabCore)" /></g></svg>}</button>, document.body)}
       {aiOpen && createPortal(<button type="button" className="ct-ai-mask" data-testid="ai-mask" aria-label="关闭 AI 对话" onClick={() => setAiOpen(false)} />, document.body)}
       {createPortal(<div className={aiOpen ? "ct-ai-panel" : "ct-ai-park"} data-testid="ai-panel" data-open={aiOpen ? "1" : "0"} aria-hidden={aiOpen ? undefined : true}><div className="ct-ai-frame"><AiChat panel direct slim foods={FOODS} date={date} meal={meal} today={today} setDate={setDate} setMeal={pickMeal} flash={flash} onClose={() => setAiOpen(false)} onNeedQwen={() => { setAiOpen(true); }} onRemember={(fs: Food[]) => rememberFoods(fs)} onCommit={(items, when) => { const es = entriesFromPending(items, meal).map((e) => ({ ...e, id: 0 })); rememberFoods(items.map(pendingToFood)); return cloneTo(es, when, false); }} onReplace={replaceFood} onUndoFood={undoFoodIds} onTrain={addLifts} onUndoTrain={undoLifts} /></div></div>, document.body)}
       {cropFile && tab === "mine" && <AvatarCropDialog file={cropFile} onCancel={cancelAvatarCrop} onReselect={reselectAvatar} onUse={useAvatar} />}
