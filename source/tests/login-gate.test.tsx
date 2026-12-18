@@ -51,14 +51,17 @@ describe("required login", () => {
     expect(screen.queryByTestId("login-screen")).toBeNull();
   });
 
-  it("keeps local food parsing and asks a normal account to connect qwen", async () => {
+  it("keeps local food parsing and uses the free built-in model for other questions", async () => {
     localStorage.setItem(SYNC_STATE_KEY, JSON.stringify({
       token: "a".repeat(64), refreshToken: "b".repeat(64), accessExpiresAt: Date.now() + 3_600_000,
       email: "a@b.cn", isAdmin: false, qwenLinked: false, bootstrapped: true,
       lastSyncAt: null, lastError: null, soft: false, queue: [], clocks: {},
     }));
     localStorage.setItem("fl_ai", JSON.stringify({ key: "secret-key", base: "https://example.test/v4", tm: "glm-4.7-flash", vm: "glm-4.6v-flash" }));
-    const fetchMock = vi.fn();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("/ai/chat")) return new Response(JSON.stringify({ content: "{\"intent\":\"chat\",\"reply\":\"按现在的热量继续就好。\",\"pending\":null}" }), { status: 200 });
+      return new Response("{}", { status: 404 });
+    });
     vi.stubGlobal("fetch", fetchMock);
     const onNeedQwen = vi.fn();
     render(<AiChat date="2026-12-17" meal="午餐" today="2026-12-17" setDate={() => {}} setMeal={() => {}} flash={() => {}} onCommit={vi.fn()} onRemember={vi.fn()} onNeedQwen={onNeedQwen} foods={[tofu, pork]} />);
@@ -68,9 +71,9 @@ describe("required login", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     fireEvent.change(screen.getByTestId("ai-txt"), { target: { value: "请分析一下我的减脂节奏" } });
     fireEvent.click(screen.getByTestId("ai-send"));
-    expect((await screen.findByTestId("ai-error")).textContent).toContain("连接千问账号后可用");
-    fireEvent.click(screen.getByRole("button", { name: "去连接千问账号" }));
-    expect(onNeedQwen).toHaveBeenCalled();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await screen.findByText(/按现在的热量继续就好/)).textContent).toBeTruthy();
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/ai/chat");
+    expect(onNeedQwen).not.toHaveBeenCalled();
+    expect(screen.queryByText("未接入")).toBeNull();
   });
 });

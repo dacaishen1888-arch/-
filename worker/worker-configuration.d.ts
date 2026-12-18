@@ -7,6 +7,8 @@ interface __BaseEnv_Env {
 	RESEND_API_KEY: string;
 	QWEN_TOKEN_KEY: string;
 	ADMIN_EMAILS: string;
+	/** 服务端免费智谱 Key。只放 Worker Secret，不要写进仓库或下发给前端。 */
+	ZHIPU_API_KEY?: string;
 }
 declare namespace Cloudflare {
 	interface GlobalProps {

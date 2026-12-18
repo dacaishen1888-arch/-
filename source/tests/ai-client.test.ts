@@ -40,15 +40,20 @@ describe("ai client", () => {
     expect(currentProviderLabel()).toBe("智谱");
   });
 
-  it("does not let a normal account use a saved zhipu key", async () => {
+  it("lets a logged-in user talk with the free built-in model and ignores a saved zhipu key", async () => {
     session();
     localStorage.setItem("fl_ai", JSON.stringify({ key: "secret-key", base: "https://example.test/v4", tm: "glm-4.7-flash", vm: "glm-4.6v-flash" }));
-    const fetchMock = vi.fn();
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ content: "免费回复" }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
-    await expect(chat({ messages: [{ role: "user", content: "你好" }] })).rejects.toBeInstanceOf(AiNeedConnect);
-    expect(fetchMock).not.toHaveBeenCalled();
+    const result = await chat({ messages: [{ role: "user", content: "你好" }] });
+    expect(result).toEqual({ text: "免费回复", provider: "zhipu" });
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/ai/chat");
+    expect(String(fetchMock.mock.calls[0][0])).not.toContain("example.test");
+    const body = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body));
+    expect(body.messages[0].content).toBe("你好");
+    expect(JSON.stringify(body)).not.toContain("secret-key");
     expect(showZhipuSettings()).toBe(false);
-    expect(currentProviderLabel()).toBe("未连接");
+    expect(currentProviderLabel()).toBe("免费内置");
   });
 
   it("sends a connected account to qwen and does not fall back for a normal user", async () => {

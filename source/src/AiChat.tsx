@@ -3,13 +3,11 @@ import { Text } from "grok/canvas";
 import { COMMON_FOODS, SHORTCUTS, hitFromShortcut, looksLikeLabel, recallBarcode, rememberBarcode, type BarHit } from "./commonFoods";
 import { contributeBarcode, lookupBarcode, syncToken, toPer100 } from "./barcodeLookup";
 import { MEALS, type Food } from "./logic";
-import { useSyncStatus } from "./accountSync";
 import { AiNeedConnect, aiRoute, chat } from "./aiClient";
 import { addLocalHit, buildChatMessages, dedupeSentences, entriesFromPending, fallbackTurn, loadAi, loadTalk, looksLikeApiKey, newPendingId, pendingFromHit, pendingFromPhoto, pendingToFood, per100, resolveTurn, saveTalk, scalePending, upsertPending, withBase, PHOTO_SYS, type PendingFood, type ReplyFormat } from "./aiChat";
 import { portionFromName } from "./parseMeal";
-import { QwenKeyBox, loadQwenKey } from "./qwenKey";
+import { QwenKeyBox } from "./qwenKey";
 import { QwenOauthPanel } from "./qwenOauth";
-import { getEngine } from "./sync";
 import { formatTrainReply, parseTrainUtterance, type TrainDraft } from "./train";
 
 const MEAL_C: Record<string, string> = { "早餐": "#f0c85a", "训练后": "#ff7aa2", "午餐": "#e2b6f2", "晚餐": "#d08ae0", "加餐": "#ffb086" };
@@ -98,9 +96,6 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   const [scan, setScan] = useState(false);
   const [foodsOpen, setFoodsOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
-  const [keyRev, setKeyRev] = useState(0);
-  const syncStatus = useSyncStatus();
-  const qwenOn = keyRev >= 0 && (!!loadQwenKey() || (syncStatus.loggedIn && getEngine().profile().qwenLinked));
   const [lastFood, setLastFood] = useState<{ when: string; ids: number[]; items: PendingFood[] } | null>(null);
   const [lastTrain, setLastTrain] = useState<{ when: string; ids: number[]; text: string } | null>(null);
   const lastFoodRef = useRef<{ when: string; ids: number[]; items: PendingFood[] } | null>(null);
@@ -186,7 +181,7 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
       pushBot(message);
     };
     try {
-      if (noModel || looksLikeLabel(shown)) {
+      if (noModel || route === "builtin" || looksLikeLabel(shown)) {
         if (/[?？]|吗|多少|为什么|热量高/.test(shown) && !/吃了|记一下|再加|改成/.test(shown)) {
           pushBot(answerKnown(shown, route === "need-qwen"));
           return;
@@ -194,11 +189,13 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
         const pref = format ? { format } : undefined;
         const fb = fallbackTurn(pendingRef.current, shown, today, foods, pref);
         if (fb) { applyTurn(fb); return; }
-        if (route === "need-qwen") { blocked("连接千问账号后可用"); return; }
-        if (route === "need-zhipu") { blocked("还没有可用的模型。请连接千问账号，或在 AI 服务里填写智谱 Key。"); return; }
-        if (noModel) {
-          blocked("还没有设置智谱 API Key，内置表也没认出食物。可以换个说法，或到设置填写（只保存在本机）。");
-          return;
+        if (route !== "builtin") {
+          if (route === "need-qwen") { blocked("连接千问账号后可用"); return; }
+          if (route === "need-zhipu") { blocked("还没有可用的模型。请连接千问账号，或在 AI 服务里填写智谱 Key。"); return; }
+          if (noModel) {
+            blocked("还没有设置智谱 API Key，内置表也没认出食物。可以换个说法，或到设置填写（只保存在本机）。");
+            return;
+          }
         }
       }
       const hist = messages.map((m) => ({ role: m.role, content: m.text }));
@@ -392,12 +389,11 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
     <div data-testid="ai-chat" className={panel ? "ct-ai-sheet" : undefined} style={panel ? undefined : { border: compact ? "none" : "1px solid #5c3c48", borderRadius: compact ? 0 : 16, padding: compact ? 0 : 12, display: "flex", flexDirection: "column", gap: 10, background: compact ? "transparent" : "#1c1218" }}>
       {panel && <header className="ct-ai-head">
         <b>对话</b>
-        <span data-testid="ai-qwen-status" className={qwenOn ? "on" : ""}>{qwenOn ? "已接入千问" : "未接入"}</span>
-        <button type="button" data-testid="ai-qwen-connect" onClick={() => setLinkOpen((v) => !v)}>{qwenOn ? "千问" : "接入千问"}</button>
+        <button type="button" data-testid="ai-advanced" aria-expanded={linkOpen} onClick={() => setLinkOpen((v) => !v)}>{linkOpen ? "收起" : "高级"}</button>
         <button type="button" onClick={clearTalk}>清空</button>
         <button type="button" data-testid="ai-close" onClick={onClose}>关闭</button>
       </header>}
-      {panel && linkOpen && <div data-testid="ai-qwen-panel" className="ct-ai-link"><QwenKeyBox onChange={() => setKeyRev((n) => n + 1)} /><QwenOauthPanel /></div>}
+      {panel && linkOpen && <div data-testid="ai-qwen-panel" className="ct-ai-link"><QwenKeyBox /><QwenOauthPanel /></div>}
       <div className={`${buryTools ? "ct-bury" : ""} ct-ai-tools`} style={{ display: "flex", flexWrap: panel ? "nowrap" : "wrap", gap: 8, overflowX: panel ? "auto" : undefined }}>
         <label style={lab}>拍照<input data-testid="photo-camera" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>
         <label style={{ ...lab, background: "#24161c" }}>从相册选<input data-testid="photo-album" type="file" accept="image/*" style={{ display: "none" }} onChange={photoPick} /></label>

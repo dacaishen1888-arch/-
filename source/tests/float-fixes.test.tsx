@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
 import { QWEN_KEY_STORAGE } from "../src/qwenKey";
 import { shanghaiToday } from "../src/logic";
+import { SYNC_STATE_KEY } from "../src/sync";
 
 function boot() {
   localStorage.clear();
@@ -87,13 +88,15 @@ describe("undo, search add, and the AI float", () => {
     expect(getComputedStyle(fab).whiteSpace).toBe("nowrap");
     fireEvent.click(fab);
     expect(screen.getByTestId("ai-panel").getAttribute("data-open")).toBe("1");
-    expect(screen.getByTestId("ai-qwen-status").textContent).toBe("未接入");
-    fireEvent.click(screen.getByTestId("ai-qwen-connect"));
+    expect(screen.queryByText("未接入")).toBeNull();
+    expect(screen.queryByText("接入千问")).toBeNull();
+    expect(screen.queryByText("请先配置")).toBeNull();
+    fireEvent.click(screen.getByTestId("ai-advanced"));
     expect(screen.getByTestId("qwen-key-hint").textContent).toContain("仅保存在本机");
     fireEvent.change(screen.getByTestId("qwen-api-key"), { target: { value: "sk-from-float" } });
     fireEvent.click(screen.getByTestId("qwen-api-save"));
     expect(localStorage.getItem(QWEN_KEY_STORAGE)).toBe("sk-from-float");
-    expect(screen.getByTestId("ai-qwen-status").textContent).toBe("已接入千问");
+    expect(screen.queryByText("未接入")).toBeNull();
     fireEvent.click(screen.getByTestId("ai-close"));
     expect(screen.getByTestId("ai-panel").getAttribute("data-open")).toBe("0");
     expect(screen.getByTestId("ai-fab")).toBeTruthy();
@@ -105,6 +108,29 @@ describe("undo, search add, and the AI float", () => {
     fireEvent.click(toggle);
     expect(screen.getByTestId("ai-fab")).toBeTruthy();
     expect(localStorage.getItem("fl_ai_float")).toBe("1");
+  });
+
+  it("lets a logged-in user send from the float without configuring a key", async () => {
+    localStorage.setItem(SYNC_STATE_KEY, JSON.stringify({
+      token: "a".repeat(64), refreshToken: "b".repeat(64), accessExpiresAt: Date.now() + 3_600_000,
+      email: "a@b.cn", isAdmin: false, qwenLinked: false, bootstrapped: true,
+      lastSyncAt: null, lastError: null, soft: false, queue: [], clocks: {},
+    }));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("/ai/chat")) return new Response(JSON.stringify({ content: "{\"intent\":\"chat\",\"reply\":\"可以，按现在的热量继续。\",\"pending\":null}" }), { status: 200 });
+      return new Response("{}", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App />);
+    fireEvent.click(screen.getByTestId("ai-fab"));
+    expect(screen.queryByText("未接入")).toBeNull();
+    expect(screen.queryByText(/请先配置/)).toBeNull();
+    fireEvent.change(screen.getByTestId("ai-txt"), { target: { value: "请分析一下我的减脂节奏" } });
+    fireEvent.click(screen.getByTestId("ai-send"));
+    expect((await screen.findByText(/按现在的热量继续/)).textContent).toBeTruthy();
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/ai/chat");
+    expect(logNames()).toHaveLength(0);
+    vi.unstubAllGlobals();
   });
 
   it("records a meal from the float and ignores a nutrition question", async () => {

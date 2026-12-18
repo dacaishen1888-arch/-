@@ -22,13 +22,13 @@ export type ChatArgs = {
 };
 
 export type ChatResult = { text: string; provider: "qwen" | "zhipu"; notice?: string };
-export type AiRoute = "legacy" | "qwen" | "qwen-key" | "zhipu" | "qwen-zhipu" | "qwen-key-zhipu" | "need-qwen" | "need-zhipu";
+export type AiRoute = "legacy" | "builtin" | "qwen" | "qwen-key" | "zhipu" | "qwen-zhipu" | "qwen-key-zhipu" | "need-qwen" | "need-zhipu";
 
 function hasZhipuKey(cfg?: AiCfg): boolean {
   return !!(cfg || loadAi()).key.trim();
 }
 
-/** 本机百炼 Key 优先。没有 Key 时，已登录且连了千问账号才走 OAuth。管理员失败后才改用智谱。 */
+/** 已登录默认走服务端免费模型。本机百炼 Key 或已连接的千问只作为高级覆盖。 */
 export function aiRoute(): AiRoute {
   const engine = getEngine();
   const loggedIn = engine.status().loggedIn;
@@ -39,9 +39,7 @@ export function aiRoute(): AiRoute {
   if (ownKey) return "qwen-key";
   if (profile.qwenLinked && profile.isAdmin) return "qwen-zhipu";
   if (profile.qwenLinked) return "qwen";
-  if (profile.isAdmin && hasZhipuKey()) return "zhipu";
-  if (profile.isAdmin) return "need-zhipu";
-  return "need-qwen";
+  return "builtin";
 }
 
 export function showZhipuSettings(): boolean {
@@ -52,6 +50,7 @@ export function showZhipuSettings(): boolean {
 
 export function currentProviderLabel(): string {
   const route = aiRoute();
+  if (route === "builtin") return "免费内置";
   if (route === "qwen" || route === "qwen-zhipu" || route === "qwen-key" || route === "qwen-key-zhipu") return "千问";
   if (route === "zhipu" || (route === "legacy" && hasZhipuKey())) return "智谱";
   return "未连接";
@@ -94,6 +93,12 @@ export async function chat(args: ChatArgs): Promise<ChatResult> {
   }
   const route = aiRoute();
   if (route === "legacy" || route === "zhipu") return { text: await zhipuChat(prepared), provider: "zhipu" };
+  if (route === "builtin") {
+    const json = await getEngine().authed("/ai/chat", { messages });
+    const text = typeof json.content === "string" ? json.content : "";
+    if (!text.trim()) throw new Error("免费 AI 返回了空内容，请再试一次");
+    return { text, provider: "zhipu" };
+  }
   if (route === "need-zhipu") throw new Error("还没有可用的模型。请连接千问账号，或在 AI 服务里填写智谱 Key。");
   if (route === "need-qwen") throw new AiNeedConnect();
   const viaKey = route === "qwen-key" || route === "qwen-key-zhipu";

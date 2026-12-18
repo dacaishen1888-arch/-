@@ -2,6 +2,7 @@ import { deleteAccount, emailOf, refreshSession, requireUser, revokeSession, sen
 import { emailChannel, resendMailer, type Mailer } from "./channel";
 import { allowedOrigin, bearer, clientIp, HttpError, json, log, preflight, readJson } from "./http";
 import { getBarcode, putBarcode } from "./barcode";
+import { freeChat } from "./ai";
 import { accountView, qwenChat, qwenDisconnect, qwenPoll, qwenStart } from "./qwen";
 import { getSync, parseSyncItem, putSync } from "./syncapi";
 
@@ -63,6 +64,12 @@ async function route(request: Request, env: Env, deps: HandleDeps, path: string,
     await qwenDisconnect(env, deps.fetch ?? fetch, user.userId);
     await deleteAccount(env.DB, user.userId);
     return json({ ok: true }, 200, origin);
+  }
+  if (request.method === "POST" && path === "/ai/chat") {
+    const user = await requireUser(env.DB, bearer(request), now);
+    if (!user) throw new HttpError(401, "请先登录");
+    const answered = await freeChat(env, deps.fetch ?? fetch, user.userId, await readJson(request), now);
+    return json(answered, 200, origin);
   }
   if (path === "/qwen/start" || path === "/qwen/poll" || path === "/qwen/disconnect" || path === "/qwen/chat") {
     if (request.method !== "POST") throw new HttpError(405, "没有这个接口");
