@@ -4,11 +4,11 @@ export class HttpError extends Error {
   }
 }
 
-const PAGE_ORIGIN = "https://dacaishen1888-arch.github.io";
+const PAGE_ORIGINS = new Set(["https://kcal.9527.pro", "https://dacaishen1888-arch.github.io"]);
 
 export function allowedOrigin(origin: string | null): string | null {
   if (!origin) return null;
-  if (origin === PAGE_ORIGIN) return origin;
+  if (PAGE_ORIGINS.has(origin)) return origin;
   let url: URL;
   try { url = new URL(origin); } catch { return null; }
   if (url.protocol !== "http:") return null;

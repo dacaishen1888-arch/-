@@ -202,6 +202,8 @@ describe("cors", () => {
   it("allows the pages origin and local dev, and rejects everyone else", async () => {
     const pages = await api("/auth/send", { method: "POST", body: { email: "a@b.cn" }, origin: "https://dacaishen1888-arch.github.io", deps: deps() });
     expect(pages.headers.get("access-control-allow-origin")).toBe("https://dacaishen1888-arch.github.io");
+    const kcal = await api("/auth/send", { method: "POST", body: { email: "a@b.cn" }, origin: "https://kcal.9527.pro", deps: deps() });
+    expect(kcal.headers.get("access-control-allow-origin")).toBe("https://kcal.9527.pro");
     const local = await api("/auth/send", { method: "OPTIONS", origin: "http://127.0.0.1:5173", deps: deps() });
     expect(local.status).toBe(204);
     expect(local.headers.get("access-control-allow-origin")).toBe("http://127.0.0.1:5173");
