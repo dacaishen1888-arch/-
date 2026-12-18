@@ -35,6 +35,7 @@ type Persisted = {
   qwenMemberType: string | null;
   qwenPaid: boolean;
   bootstrapped: boolean;
+  unseenDocs: string[];
   lastSyncAt: number | null;
   lastError: string | null;
   soft: boolean;
@@ -201,6 +202,27 @@ export function mergeCells(local: readonly Queued[], remote: readonly Queued[]):
   return [...map.values()];
 }
 
+/** 首次同步/未与云端对过账的整包资料：云端已有时以云端为准，本机独有的仍保留上传。 */
+function mergeWithRemotePriority(local: readonly Queued[], remote: readonly Queued[], remoteWins: (key: string, item: Queued) => boolean): Queued[] {
+  const map = new Map<string, Queued>();
+  for (const item of remote) map.set(item.key, { ...item });
+  for (const item of local) {
+    const current = map.get(item.key);
+    if (!current) { map.set(item.key, { ...item }); continue; }
+    if (remoteWins(item.key, item)) continue;
+    if (item.updatedAt >= current.updatedAt) map.set(item.key, { ...item });
+  }
+  return [...map.values()];
+}
+
+/** 记下还没有时钟、没和云端对过账的整包资料。清缓存后页面生成的默认值就在这类里，不能盖云端。 */
+function noteUnseenDocs(state: Persisted, raw: Record<string, string | null>): void {
+  const present = explode(raw);
+  for (const key of DOC_KEYS) {
+    if (present.has(key) && !state.clocks[key] && !state.unseenDocs.includes(key)) state.unseenDocs.push(key);
+  }
+}
+
 export function formatSyncTime(ms: number): string {
   return new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
 }
@@ -209,7 +231,7 @@ function emptyState(): Persisted {
   return {
     token: null, refreshToken: null, accessExpiresAt: null, email: null, isAdmin: false,
     qwenLinked: false, qwenMemberType: null, qwenPaid: false,
-    bootstrapped: false, lastSyncAt: null, lastError: null, soft: false, queue: [], clocks: {},
+    bootstrapped: false, unseenDocs: [], lastSyncAt: null, lastError: null, soft: false, queue: [], clocks: {},
   };
 }
 
@@ -233,6 +255,7 @@ function loadState(storage: StorageLike): Persisted {
     qwenMemberType: typeof raw.qwenMemberType === "string" ? raw.qwenMemberType : null,
     qwenPaid: raw.qwenPaid === true,
     bootstrapped: raw.bootstrapped === true,
+    unseenDocs: asArray(raw.unseenDocs).filter((key): key is string => typeof key === "string" && (DOC_KEYS as readonly string[]).includes(key)),
     lastSyncAt: typeof raw.lastSyncAt === "number" ? raw.lastSyncAt : null,
     lastError: typeof raw.lastError === "string" ? raw.lastError : null,
     soft: raw.soft === true,
@@ -579,6 +602,7 @@ export class SyncEngine {
       state.clocks = {};
       state.queue = [];
       state.bootstrapped = false;
+      state.unseenDocs = [];
     }
     state.token = String(json.token || "");
     state.refreshToken = typeof json.refreshToken === "string" ? json.refreshToken : null;
@@ -646,7 +670,13 @@ export class SyncEngine {
   private async once(): Promise<void> {
     let state = loadState(this.storage());
     if (!this.signedIn(state) && !state.bootstrapped) return;
-    captureInto(state, readRaw(this.storage()), this.now(), this.storage());
+    // 未完成过一次拉取合并、或本地时钟已被清掉，都按首次同步处理：
+    // 先拉云端再合并，绝不先把本地刚生成的默认整包资料推上去盖掉云端头像昵称。
+    const firstSync = this.signedIn(state) && (!state.bootstrapped || Object.keys(state.clocks).length === 0);
+    if (firstSync) state.bootstrapped = false;
+    let raw = readRaw(this.storage());
+    noteUnseenDocs(state, raw);
+    captureInto(state, raw, this.now(), this.storage());
     saveState(this.storage(), state);
     if (!this.signedIn(state)) { this.emit(); return; }
     if (!this.online()) {
@@ -666,30 +696,36 @@ export class SyncEngine {
     this.syncing = true;
     this.emit();
     try {
-      const sending = state.queue.map((item) => ({ ...item }));
-      if (sending.length) await this.put(token, sending);
-      state = loadState(this.storage());
-      const sent = new Map(sending.map((item) => [item.key, item.updatedAt]));
-      state.queue = state.queue.filter((item) => (sent.get(item.key) ?? -1) < item.updatedAt);
-      captureInto(state, readRaw(this.storage()), this.now(), this.storage());
-      saveState(this.storage(), state);
       const remote = await this.get(token);
       state = loadState(this.storage());
-      // 删除若发生在这次抓取之后，时钟里还是活的。写回前按亲手删除补上墓碑，避免云端副本把刚删的条目盖回来。
-      const merged = mergeCells(tombstoneExplicit(cellsFromClocks(state.clocks), this.storage(), this.now()), remote);
+      // 拉取期间本机可能又记了饮食/训练或亲手删了条目，合并前再抓一次本地。
+      raw = readRaw(this.storage());
+      noteUnseenDocs(state, raw);
+      captureInto(state, raw, this.now(), this.storage());
+      const unseen = new Set(state.unseenDocs);
+      const localCells = tombstoneExplicit(cellsFromClocks(state.clocks), this.storage(), this.now());
+      const merged = mergeWithRemotePriority(localCells, remote, (key, item) => {
+        // 亲手删除的饮食/训练条目即使首次同步也以删除为准，不能被云端副本盖回来。
+        const explicitTombstone = item.deleted && (key.startsWith(`fl_log${SEP}`) || key.startsWith(`fl_lifts${SEP}`));
+        if (explicitTombstone) return false;
+        return firstSync || unseen.has(key);
+      });
       const patch = writeSnapshot(this.storage(), merged, readRaw(this.storage()));
       state.clocks = clocksFrom(merged);
       state.bootstrapped = true;
+      state.unseenDocs = [];
       state.lastSyncAt = this.now();
       state.lastError = null;
       state.soft = false;
       state.queue = needsPush(merged, new Map(remote.map((item) => [item.key, item])));
       saveState(this.storage(), state);
-      // 同步成功后总是把本地已落盘的饮食记录交给界面。
-      // 存储里已经是云端内容、但界面还停在空记录时，writeSnapshot 认为没变化，不会发 patch。
-      const storedLog = this.storage().getItem("fl_log");
-      const applied = { ...(patch || {}) };
-      if (storedLog != null) applied.fl_log = storedLog;
+      // 同步成功后把本地已落盘的全部资料交给界面刷新，不只饮食记录：
+      // 存储里已经是云端头像昵称、但界面还停在默认值时，writeSnapshot 认为没变化，不会发 patch。
+      const applied: Record<string, string | null> = { ...(patch || {}) };
+      for (const key of TOP_KEYS) {
+        const stored = this.storage().getItem(key);
+        if (stored != null) applied[key] = stored;
+      }
       if (Object.keys(applied).length) this.opts.onApply?.(applied);
       if (state.queue.length) {
         const more = state.queue.map((item) => ({ ...item }));

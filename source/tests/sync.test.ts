@@ -378,6 +378,75 @@ describe("sync merge", () => {
     expect(readIds(storage).sort()).toEqual([1, 2]);
   });
 
+  it("does not overwrite cloud avatar and nickname with local defaults on first sync", async () => {
+    const now = 1_700_000_000_000;
+    const cloudProfile = stableStringify({ name: "FLYGO", avatar: "data:image/jpeg;base64,cloud-avatar", sex: "male" });
+    const items = new Map<string, Queued>([
+      ["fl_profile_v2", { key: "fl_profile_v2", value: cloudProfile, updatedAt: now - 100_000, deleted: false }],
+      [`fl_log${SEP}2026-12-01${SEP}1`, { key: `fl_log${SEP}2026-12-01${SEP}1`, value: stableStringify(entry(1, "米饭")), updatedAt: now - 100_000, deleted: false }],
+    ]);
+    // 清缓存/换设备后页面先生成的默认资料（没头像没昵称），外加离线记下的一条饮食。
+    const storage = memoryStorage({
+      fl_profile_v2: JSON.stringify({ name: "", avatar: "", sex: "male" }),
+      fl_log: JSON.stringify({ "2026-12-01": [entry(2, "鸡胸")] }),
+    });
+    const applied: Record<string, string | null>[] = [];
+    const engine = createSyncEngine({ storage, fetchImpl: cloudFetch(items, () => now), now: () => now, online: () => true, onApply: (patch) => applied.push(patch) });
+    await engine.login("a@b.cn", "123456");
+    // 云端头像昵称没被默认值盖掉，本地资料被云端更新，界面也收到整包资料刷新。
+    expect(items.get("fl_profile_v2")?.value).toBe(cloudProfile);
+    expect(JSON.parse(storage.getItem("fl_profile_v2") || "{}")).toMatchObject({ name: "FLYGO", avatar: "data:image/jpeg;base64,cloud-avatar" });
+    expect(applied.some((patch) => (patch.fl_profile_v2 || "").includes("FLYGO"))).toBe(true);
+    // 离线分片记录保留并上传，云端原有记录也还在。
+    expect(readIds(storage)).toEqual([1, 2]);
+    expect(items.get(`fl_log${SEP}2026-12-01${SEP}2`)?.deleted).toBe(false);
+  });
+
+  it("restores cloud profile when local clocks were cleared but bootstrapped flag remained", async () => {
+    const now = 1_700_000_000_000;
+    const cloudProfile = stableStringify({ name: "FLYGO", avatar: "data:image/jpeg;base64,cloud-avatar" });
+    const items = new Map<string, Queued>([
+      ["fl_profile_v2", { key: "fl_profile_v2", value: cloudProfile, updatedAt: now - 100_000, deleted: false }],
+    ]);
+    const storage = memoryStorage({
+      fl_profile_v2: JSON.stringify({ name: "", avatar: "" }),
+      ct_sync_v1: JSON.stringify({
+        token: "a".repeat(64), refreshToken: null, accessExpiresAt: now + 3_600_000, email: "a@b.cn",
+        isAdmin: false, qwenLinked: false, qwenMemberType: null, qwenPaid: false, bootstrapped: true,
+        lastSyncAt: now - 100_000, lastError: null, soft: false, queue: [], clocks: {},
+      }),
+    });
+    const engine = createSyncEngine({ storage, fetchImpl: cloudFetch(items, () => now), now: () => now, online: () => true });
+    await engine.sync();
+    expect(items.get("fl_profile_v2")?.value).toBe(cloudProfile);
+    expect(JSON.parse(storage.getItem("fl_profile_v2") || "{}")).toMatchObject({ name: "FLYGO", avatar: "data:image/jpeg;base64,cloud-avatar" });
+  });
+
+  it("does not overwrite a cloud doc the local device has never reconciled", async () => {
+    const now = 1_700_000_000_000;
+    const cloudProfile = stableStringify({ name: "FLYGO", avatar: "data:image/jpeg;base64,cloud-avatar" });
+    const logKey = `fl_log${SEP}2026-12-01${SEP}1`;
+    const items = new Map<string, Queued>([
+      ["fl_profile_v2", { key: "fl_profile_v2", value: cloudProfile, updatedAt: now - 100_000, deleted: false }],
+      [logKey, { key: logKey, value: stableStringify(entry(1, "米饭")), updatedAt: now - 100_000, deleted: false }],
+    ]);
+    const storage = memoryStorage({
+      fl_profile_v2: JSON.stringify({ name: "", avatar: "" }),
+      fl_log: JSON.stringify({ "2026-12-01": [entry(1, "米饭")] }),
+      ct_sync_v1: JSON.stringify({
+        token: "a".repeat(64), refreshToken: null, accessExpiresAt: now + 3_600_000, email: "a@b.cn",
+        isAdmin: false, qwenLinked: false, qwenMemberType: null, qwenPaid: false, bootstrapped: true,
+        lastSyncAt: now - 100_000, lastError: null, soft: false, queue: [],
+        clocks: { [logKey]: { t: now - 100_000, d: 0, v: stableStringify(entry(1, "米饭")) } },
+      }),
+    });
+    const engine = createSyncEngine({ storage, fetchImpl: cloudFetch(items, () => now), now: () => now, online: () => true });
+    await engine.sync();
+    expect(items.get("fl_profile_v2")?.value).toBe(cloudProfile);
+    expect(JSON.parse(storage.getItem("fl_profile_v2") || "{}")).toMatchObject({ name: "FLYGO" });
+    expect(readIds(storage)).toEqual([1]);
+  });
+
 });
 
 function cloudFetch(items: Map<string, Queued>, now: () => number): typeof fetch {

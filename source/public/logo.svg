@@ -1,11 +1,39 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="108" fill="#10080d"/>
   <defs>
-    <linearGradient id="rose" x1="96" y1="72" x2="420" y2="440">
-      <stop offset="0" stop-color="#ff6b93"/>
-      <stop offset="1" stop-color="#d4376c"/>
+    <linearGradient id="obsidian" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#20141e"/>
+      <stop offset="0.55" stop-color="#130b12"/>
+      <stop offset="1" stop-color="#0b060b"/>
+    </linearGradient>
+    <radialGradient id="ember" cx="0.5" cy="0.52" r="0.42">
+      <stop offset="0" stop-color="#d65460" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#d65460" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="flame" x1="0.2" y1="0" x2="0.75" y2="1">
+      <stop offset="0" stop-color="#f6dc9f"/>
+      <stop offset="0.38" stop-color="#e0aa4e"/>
+      <stop offset="0.72" stop-color="#cf6a55"/>
+      <stop offset="1" stop-color="#a81f56"/>
+    </linearGradient>
+    <linearGradient id="facet" x1="0.45" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#d94f70"/>
+      <stop offset="1" stop-color="#7e1746"/>
+    </linearGradient>
+    <linearGradient id="core" x1="0.35" y1="0" x2="0.65" y2="1">
+      <stop offset="0" stop-color="#fff8e2"/>
+      <stop offset="0.6" stop-color="#ffd27d"/>
+      <stop offset="1" stop-color="#ff9a5a"/>
     </linearGradient>
   </defs>
-  <path d="M256 92A164 164 0 1 1 114 174" fill="none" stroke="url(#rose)" stroke-width="36" stroke-linecap="round"/>
-  <path d="M256 214c22 30 44 50 44 78 0 26-20 44-44 44s-44-18-44-44c0-16 8-30 18-42 2 16 10 24 20 28-6-28 0-48 6-64z" fill="#e3b34c"/>
+  <rect width="512" height="512" rx="108" fill="url(#obsidian)"/>
+  <rect width="512" height="512" rx="108" fill="url(#ember)"/>
+  <rect x="20" y="20" width="472" height="472" rx="92" fill="none" stroke="#e8be6e" stroke-opacity="0.42" stroke-width="2"/>
+  <g transform="translate(0,-6)">
+    <path d="M274 54C294 140 400 198 400 318C400 404 338 460 256 460C174 460 112 404 112 318C112 250 150 204 188 154C196 204 216 232 240 250C230 180 242 108 274 54Z" fill="url(#flame)"/>
+    <path d="M274 54C320 150 400 210 400 318C400 404 338 460 256 460C302 378 308 298 293 212C285 156 280 104 274 54Z" fill="url(#facet)" opacity="0.66"/>
+    <g transform="translate(256 446) scale(0.84 0.88) translate(-256 -446)">
+      <path d="M256 232C284 284 328 312 328 368C328 418 297 446 256 446C215 446 184 418 184 368C184 328 213 298 232 268C238 298 248 314 259 324C252 292 250 262 256 232Z" fill="url(#core)"/>
+    </g>
+    <path d="M188 154C150 204 112 250 112 318C112 404 174 460 256 460" fill="none" stroke="#fff0cd" stroke-opacity="0.66" stroke-width="5" stroke-linecap="round"/>
+  </g>
 </svg>
