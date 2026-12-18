@@ -2,11 +2,11 @@ import { createPortal } from "react-dom";
 import { type ChangeEvent, useRef, Page, Section, Text, Grid, Input, Select, Button, Segmented, Rows, Table, LineChart, Properties, Callout, NumberedList, Toggle, Steps, Floating, Fragment, useGrokTheme, useState, useEffect, useMemo } from "grok/canvas";
 import { MEALS, PROFILE_DEFAULT, QTY_CHIPS, WHEY_DOSE, WHEY_NOTE, WHEY_SCOOP, addDays, addSeparateRoutines, analyzeWindow, applyQty, calcTargets, carbWhy, clampQty, migrateProteinTargets, migrateWheySupplement, dayDiff, dayKindLabel, dayKindOf, dayKindShort, dueReminders, entryFromFood, entryFromSupplement, fatLeftLabel, foodFromEntry as foodFromEntryEx, formatMacro, formatQty, holdPress, isBaseFoodName, isRoutineFood, isSameFoodName, foodBaseName, macroBrief, markReminderSeen, mergeSearchFoods, movingAverage, myFoodLabel, needsTrainCarb, parseWeekPlan, pickReminder, plannedKind, proteinBand, r0, resolveDayKind, scaleEntryGrams, scaleEntryKcal, seenReminders, servingAmount, shanghaiClock, shanghaiToday, spendHint, streakCount, suggestMeal, targetsFor, todayAnalysis, weekBalance, weekday, weekDates, mondayOf, analyzeDates, weeklyDeficit, type Body, type DayKind, type Entry, type Food, type HoldEvent, type HoldState, type Profile, type Reminder, type SavedDayTarget, type WeekPlan, type WeekSlot } from "./logic";
 import { CN_COUNT, CN_FOODS } from "./cnFoods";
-import { parseMealLog } from "./parseMeal";
+import { parseMealLog, talkCommand, type MealLog } from "./parseMeal";
 import { capturePage, deliverShot } from "./sharePage";
 import { pinyinScore } from "./pinyin";
 import { AiChat } from "./AiChat";
-import { entriesFromPending, pendingToFood } from "./aiChat";
+import { entriesFromPending, formatFoodReply, loadTalk, pendingToFood, saveTalk, type ReplyFormat } from "./aiChat";
 import { AiService } from "./aiService";
 import { LoginScreen } from "./loginScreen";
 import { requireLogin } from "./requireLogin";
@@ -1607,12 +1607,29 @@ export default function App() {
     }
     return fallback;
   };
-  const speechFoods = useMemo(() => {
+  const heldMeal = useRef<MealLog | null>(null);
+  const [replyFormat, setReplyFormat] = useState<ReplyFormat | "">(() => loadTalk().format);
+  const speechMeal = useMemo(() => {
     const text = q.trim();
-    if (!text || !/\d/.test(text)) return [];
+    const cmd = talkCommand(text);
+    if ((cmd === "each" || cmd === "lock") && heldMeal.current && heldMeal.current.foods.length >= 2) return heldMeal.current;
+    if (!text || !/\d/.test(text)) return null;
     const parsed = parseMealLog(text, FOODS);
-    return parsed.foods.length >= 2 ? parsed.foods : [];
+    if (parsed.foods.length >= 2) {
+      heldMeal.current = parsed;
+      return parsed;
+    }
+    return null;
   }, [q, FOODS]);
+  const speechFoods = speechMeal?.foods || [];
+  useEffect(() => {
+    if (talkCommand(q.trim()) !== "lock") return;
+    const next: ReplyFormat = replyFormat === "each" ? "each" : "summary";
+    setReplyFormat(next);
+    const talk = loadTalk();
+    saveTalk(talk.messages, next);
+    flash("之后都按这个格式。只记在本机，不进饮食记录。");
+  }, [q]);
   const copyMealFrom = (when: string) => {
     const es = (log[when] || []).filter((e: Entry) => e.meal === meal);
     if (!es.length) { flash(`${when} 的${meal}是空的`); return; }
@@ -2005,6 +2022,7 @@ export default function App() {
         </div>
       </Section>
       {speechRows.length > 0 && <div className="ct-dock" data-testid="speech-dock">
+        {speechMeal && <div className="ct-bub bot" data-testid="speech-reply">{formatFoodReply(speechMeal.foods, talkCommand(q.trim()) === "each" || replyFormat === "each" ? "each" : "summary", speechMeal.totals, { confirm: false })}</div>}
         <button type="button" className="ct-dock-sum" aria-expanded={speechOpen} onClick={() => setSpeechOpen((v: boolean) => !v)}>{`${speechRows.length} 样 · ${speechRows.map((food) => food.name).join("、")} · ${speechKcal} kcal`}</button>
         {speechOpen && <div className="ct-dock-edit">{speechRows.map((food, index) => <label key={`${food.name}-${index}`} className="ct-dock-row"><span>{food.name}</span><input aria-label={`${food.name} 克数`} inputMode="decimal" value={speechG[index] ?? String(food.grams || "")} onChange={(ev: ChangeEvent<HTMLInputElement>) => setSpeechG((M) => ({ ...M, [index]: ev.target.value.replace(/[^0-9.]/g, "") }))} /><span>g</span></label>)}</div>}
         <button type="button" className="ct-dock-go" data-testid="speech-confirm" onClick={confirmSpeech}>确认</button>
@@ -2365,10 +2383,12 @@ section,[data-section]{background:var(--ct-card);border:none;border-radius:20px;
 .ct-quickrow{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px}
 .ct-chipbtn{flex:none;min-height:var(--ct-tap);padding:0 14px;border-radius:999px;border:1px solid var(--ct-line);background:#24161c;color:var(--ct-ink);font-size:14px}
 .ct-dock{position:fixed;left:16px;right:16px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:55;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;border-radius:16px;background:#2a1a22;border:1px solid var(--ct-line);box-shadow:0 8px 24px rgba(0,0,0,.45)}
-.ct-dock-sum{flex:1 1 auto;min-height:var(--ct-tap);border:none;background:transparent;color:#fff;font-size:16px;font-weight:700;text-align:left}
+.ct-dock-sum{flex:1 1 auto;min-width:0;min-height:var(--ct-tap);border:none;background:transparent;color:#fff;font-size:16px;font-weight:700;text-align:left;white-space:normal;line-height:1.35;overflow-wrap:break-word;writing-mode:horizontal-tb}
 .ct-dock-go{min-height:var(--ct-tap);padding:0 16px;border:none;border-radius:12px;background:var(--ct-rose);color:#fff;font-weight:700;font-size:16px}
 .ct-dock-edit{flex:1 1 100%;display:flex;flex-direction:column;gap:6px;max-height:28vh;overflow:auto}
+.ct-dock .ct-bub{flex:1 1 100%;width:auto;max-width:100%;max-height:46vh;overflow:auto;box-sizing:border-box;writing-mode:horizontal-tb}
 .ct-dock-row{display:flex;align-items:center;gap:8px;color:#f6e7c1;min-height:var(--ct-tap)}
+.ct-dock-row>span:first-child{flex:1 1 auto;min-width:0;white-space:normal;line-height:1.35;overflow-wrap:break-word;writing-mode:horizontal-tb}
 .ct-dock-row input{width:72px;min-height:40px;border-radius:10px;border:1px solid var(--ct-line);background:#140c10;color:#fff;font-size:16px}
 .ct-swipe{position:relative;display:block;width:100%;overflow:hidden;isolation:isolate}
 .ct-swipe .ct-flog{position:relative;z-index:1;width:100%;box-sizing:border-box;background:#1c1218;transform:translate3d(0,0,0);transition:transform .18s ease}
@@ -2617,8 +2637,8 @@ select.ct-mini{width:88px}
 .ct-sc{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;-webkit-overflow-scrolling:touch}
 .ct-sc button,.ct-foods button{flex:0 0 auto;min-height:36px;padding:0 10px;border-radius:999px;border:1px solid rgba(227,179,76,.28);background:#24161c;color:#f7f1ea;font-size:13px;font-weight:650}
 .ct-foods{display:flex;flex-wrap:wrap;gap:6px}
-.ct-chat{display:flex;flex-direction:column;gap:8px;max-height:42vh;overflow-y:auto;padding:2px}
-.ct-bub{max-width:92%;padding:8px 12px;border-radius:16px;font-size:15px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+.ct-chat{display:flex;flex-direction:column;gap:8px;max-height:42vh;overflow-y:auto;padding:2px;min-width:0;width:100%}
+.ct-bub{width:fit-content;max-width:min(92%,100%);box-sizing:border-box;padding:8px 12px;border-radius:16px;font-size:15px;line-height:1.45;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;writing-mode:horizontal-tb}
 .ct-bub.user{align-self:flex-end;background:#d4376c;color:#fff;border-bottom-right-radius:6px}
 .ct-bub.bot{align-self:flex-start;background:#2a1a22;color:#f7f1ea;border-bottom-left-radius:6px}
 .ct-pend{border:1px solid rgba(227,179,76,.45);background:rgba(227,179,76,.08);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px}

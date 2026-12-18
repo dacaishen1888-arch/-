@@ -20,13 +20,27 @@ export type MealFood = {
   explicit: boolean;
 };
 
+export type MealTotals = { kcal?: number; protein?: number; carbs?: number; fat?: number };
+
 export type MealLog = {
   kind: "record" | "add" | "revise" | "remove" | "clear" | "grams" | "question" | "none";
   foods: MealFood[];
   grams?: number;
   target?: string;
   names: string[];
+  /** User wrote these next to the whole meal, not for the last food. */
+  totals?: MealTotals;
 };
+
+export type TalkCommand = "each" | "lock";
+
+/** 「分开计算」和「以后都按这个格式」不是食物。 */
+export function talkCommand(text: string): TalkCommand | null {
+  const t = text.replace(/[\s。！？!?，,]/g, "");
+  if (t === "分开计算" || t === "分开算") return "each";
+  if (t === "之后全部按这个来" || t === "以后最后都按照这个格式" || t === "以后都按照这个格式" || t === "以后都按这个格式") return "lock";
+  return null;
+}
 
 type Cat = {
   name: string;
@@ -103,6 +117,11 @@ function edit1(a: string, b: string): boolean {
   return true;
 }
 
+function bareDish(s: string): string {
+  const noNote = s.replace(/[（(][^）)]*[）)]/g, "").replace(/\[[^\]]*\]/g, "");
+  return normKey(noNote).replace(/\d+(?:\.\d+)?(?:g|克|ml|毫升)$/i, "");
+}
+
 function keysOf(name: string, aliases: string[] = []): string[] {
   const out = new Set<string>();
   const add = (s: string) => {
@@ -111,6 +130,7 @@ function keysOf(name: string, aliases: string[] = []): string[] {
   };
   add(name);
   add(name.replace(/[（(].*?[）)]/g, "").replace(/\[[^\]]*\]/g, ""));
+  add(bareDish(name));
   for (const part of name.split(/[（()）\[\]【】,，、]/)) add(part);
   aliases.forEach(add);
   for (const a of aliases) if (a.length === 1) out.add(a);
@@ -183,25 +203,27 @@ function rankMatch(cats: Cat[], query: string): { cat: Cat; score: number }[] {
   return scored;
 }
 
-type Qty = { count: number; unit: string | null; mass: boolean; rest: string };
+type Qty = { count: number; unit: string | null; mass: boolean; rest: string; arabic: boolean };
 
 function parseQty(seg: string): Qty {
   const lead = seg.match(new RegExp(`^(${CN}|\\d+(?:\\.\\d+)?)\\s*(${UNIT})\\s*(.*)$`, "i"));
   if (lead) {
     const count = cnCount(lead[1]) ?? 1;
-    return { count, unit: lead[2], mass: MASS.has(lead[2].toLowerCase()), rest: lead[3].trim() };
+    return { count, unit: lead[2], mass: MASS.has(lead[2].toLowerCase()), rest: lead[3].trim(), arabic: /^\d/.test(lead[1]) };
   }
   const tail = seg.match(new RegExp(`^(.*?)(${CN}|\\d+(?:\\.\\d+)?)\\s*(${UNIT})\\s*$`, "i"));
   if (tail && tail[1].trim()) {
     const count = cnCount(tail[2]) ?? 1;
-    return { count, unit: tail[3], mass: MASS.has(tail[3].toLowerCase()), rest: tail[1].trim() };
+    return { count, unit: tail[3], mass: MASS.has(tail[3].toLowerCase()), rest: tail[1].trim(), arabic: /^\d/.test(tail[2]) };
   }
   const bare = seg.match(/^(.*?)(\d+(?:\.\d+)?)\s*$/);
-  if (bare && bare[1].trim()) return { count: parseFloat(bare[2]), unit: "g", mass: true, rest: bare[1].trim() };
-  return { count: 1, unit: null, mass: false, rest: seg.trim() };
+  if (bare && bare[1].trim()) return { count: parseFloat(bare[2]), unit: "g", mass: true, rest: bare[1].trim(), arabic: true };
+  return { count: 1, unit: null, mass: false, rest: seg.trim(), arabic: false };
 }
 
 function gramsOf(cat: Cat | null, qty: Qty): number {
+  // 「30个豆腐」里的 30 是克数。食物表没有按「个」计的份量时，两位以上的阿拉伯数字按克。
+  if (!qty.mass && qty.arabic && qty.count >= 20 && (qty.unit === "个" || qty.unit === "只") && !cat?.units[qty.unit]) return qty.count;
   if (qty.mass) {
     const u = (qty.unit || "g").toLowerCase();
     if (u === "kg" || qty.unit === "千克" || qty.unit === "公斤") return qty.count * 1000;
@@ -322,6 +344,15 @@ function isDishTitle(name: string, later: string[]): boolean {
   });
 }
 
+function qtyOnlyToken(t: string): boolean {
+  return new RegExp(COUNT_UNIT, "i").test(t) || /^\d+(?:\.\d+)?$/.test(t);
+}
+
+function tokenHasQty(t: string): boolean {
+  if (qtyOnlyToken(t)) return true;
+  return new RegExp(`(?:${CN}|\\d+(?:\\.\\d+)?)\\s*(?:${UNIT})`, "i").test(t) || /\d+(?:\.\d+)?\s*$/.test(t);
+}
+
 function splitPieces(text: string): string[] {
   const rough = loosen(text).split(/[、,，;；]|\s*(?:\+|和|与|跟|以及|还有)\s*/).map((s) => s.trim()).filter(Boolean);
   const out: string[] = [];
@@ -329,15 +360,19 @@ function splitPieces(text: string): string[] {
     const tokens = part.split(/\s+/).filter(Boolean);
     if (tokens.length <= 1) { out.push(part); continue; }
     let cur = "";
-    const onlyQty = (t: string) => new RegExp(COUNT_UNIT, "i").test(t) || /^\d+(?:\.\d+)?\s*(g|克|ml|毫升|kg|千克)?$/i.test(t);
     const unitWord = (t: string) => /^(?:kcal|kj|千卡|大卡|千焦|卡|克|毫升|千克|公斤|g|ml|kg)$/i.test(t);
+    const flush = () => { if (cur) { out.push(cur); cur = ""; } };
     for (const token of tokens) {
       if (!cur) { cur = token; continue; }
-      if (onlyQty(cur) || unitWord(token)) { cur = `${cur} ${token}`; continue; }
-      if (/^[\u4e00-\u9fffA-Za-z]/.test(token) && !onlyQty(token)) { out.push(cur); cur = token; continue; }
-      cur = `${cur} ${token}`;
+      if (unitWord(token)) { cur = `${cur} ${token}`; continue; }
+      const curOnly = qtyOnlyToken(cur);
+      const nextOnly = qtyOnlyToken(token);
+      if (curOnly && !nextOnly) { cur = `${cur} ${token}`; continue; }
+      if (!tokenHasQty(cur) && nextOnly) { cur = `${cur} ${token}`; continue; }
+      flush();
+      cur = token;
     }
-    if (cur) out.push(cur);
+    flush();
   }
   return out;
 }
@@ -413,10 +448,57 @@ function fixTypos(s: string): string {
   return s.replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0)).replace(/：/g, ":").replace(/鸡旦/g, "鸡蛋").replace(/蛋白份/g, "蛋白粉");
 }
 
+function totalsFrom(macros: Macros): MealTotals | null {
+  const totals: MealTotals = {};
+  if (macros.k != null) totals.kcal = macros.k;
+  if (macros.p != null) totals.protein = macros.p;
+  if (macros.c != null) totals.carbs = macros.c;
+  if (macros.f != null) totals.fat = macros.f;
+  if (totals.kcal == null) return null;
+  if (totals.protein == null && totals.fat == null && totals.carbs == null) return null;
+  return totals;
+}
+
+function macroOnly(line: string): Macros | null {
+  const t = line.trim();
+  if (!t || !MACRO_LINE.test(t)) return null;
+  const { macros, rest } = pullMacros(t);
+  if (rest.replace(/[\s:：]/g, "")) return null;
+  return hasMacro(macros) ? macros : null;
+}
+
+/** A trailing block of 热量 plus protein/fat/carbs belongs to the whole meal. */
+function peelMealTotals(text: string): { body: string; totals: MealTotals | null } {
+  const lines = text.split(/\n/);
+  const bag: Macros = { per100: false };
+  let end = lines.length;
+  while (end > 0) {
+    const macros = macroOnly(lines[end - 1]);
+    if (!macros) break;
+    if (macros.k != null) bag.k = macros.k;
+    if (macros.p != null) bag.p = macros.p;
+    if (macros.c != null) bag.c = macros.c;
+    if (macros.f != null) bag.f = macros.f;
+    end--;
+  }
+  if (end < lines.length) {
+    const totals = totalsFrom(bag);
+    if (totals) return { body: lines.slice(0, end).join("\n").trim(), totals };
+  }
+  const trail = text.match(/((?:\s*(?:热量|能量|千卡|大卡|卡路里|kcal|蛋白质|碳水化合物|碳水|脂肪|蛋白)\s*[:：]?\s*\d+(?:\.\d+)?\s*(?:g|克|kcal|千卡|大卡|kj|千焦|卡)?){2,})\s*$/i);
+  if (!trail || trail.index == null || trail.index <= 0) return { body: text, totals: null };
+  const { macros, rest } = pullMacros(trail[1]);
+  if (rest.replace(/[\s:：]/g, "")) return { body: text, totals: null };
+  const totals = totalsFrom(macros);
+  if (!totals) return { body: text, totals: null };
+  return { body: text.slice(0, trail.index).trim(), totals };
+}
+
 export function parseMealLog(input: string, library?: readonly Food[]): MealLog {
   const text = fixTypos(String(input || "")).replace(/\u3000/g, " ").trim();
   const empty = (kind: MealLog["kind"]): MealLog => ({ kind, foods: [], names: [] });
   if (!text) return empty("none");
+  if (talkCommand(text)) return empty("none");
   const question = /[?？]|吗|多少|为什么|怎么样|如何|热量高|够不够|什么是|区别/.test(text);
   const logging = /吃了|记一下|记录|再加|加上|还要|改成|改为|换成/.test(text);
   if (question && !logging) return empty("question");
@@ -443,10 +525,13 @@ export function parseMealLog(input: string, library?: readonly Food[]): MealLog 
     return { kind: "revise", foods, names: [cleanLead(revised[1])].filter(Boolean), grams, target: cleanLead(revised[1]) };
   }
   const body = text.replace(/再加|加上|还要|再来/g, " ");
-  const foods = mealChunks(body).flatMap((c) => foodsFrom(c.text, cats, c.meal));
+  const peeled = peelMealTotals(body);
+  const peeledFoods = mealChunks(peeled.body).flatMap((c) => foodsFrom(c.text, cats, c.meal));
+  const useTotals = !!peeled.totals && peeledFoods.length >= 2;
+  const foods = useTotals ? peeledFoods : mealChunks(body).flatMap((c) => foodsFrom(c.text, cats, c.meal));
   if (!foods.length) return empty("none");
   const kind = /再加|加上|还要|再来/.test(text) ? "add" : "record";
-  return { kind, foods, names: foods.map((f) => f.name) };
+  return { kind, foods, names: foods.map((f) => f.name), totals: useTotals ? peeled.totals || undefined : undefined };
 }
 
 export function portionFromName(name: string, grams: number, library?: readonly Food[]): MealFood | null {
