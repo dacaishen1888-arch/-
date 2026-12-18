@@ -270,14 +270,15 @@ export function calcTargets(pr: Profile, trainOrKind: boolean | DayKind = true) 
     ? (kind === "cardio" ? 0.82 : 0.78)
     : (kind === "cardio" ? 0.68 : 0.64);
   const [pMin, pMax] = bound(pr.pLo, pr.pHi, protein.min, protein.max);
-  const pRef = protein.ref;
+  const filled = (v: string | undefined) => v != null && String(v).trim() !== "";
+  const pRef = filled(pr.pLo) || filled(pr.pHi) ? r0((pMin + pMax) / 2) : protein.ref;
   const cLo = kind === "train" ? pr.tcLo : kind === "cardio" ? pr.mcLo : pr.rcLo;
   const cHi = kind === "train" ? pr.tcHi : kind === "cardio" ? pr.mcHi : pr.rcHi;
   const cPick = kind === "train" ? pr.tc : kind === "cardio" ? pr.mc : pr.rc;
   const fPick = kind === "train" ? pr.tf : kind === "cardio" ? pr.mf : pr.rf;
   const kPick = kind === "train" ? pr.tk : kind === "cardio" ? pr.mk : pr.rk;
   const [cMin, cMax] = bound(cLo, cHi, carbs.min, carbs.max);
-  const cRef = opt(cPick, carbs.ref);
+  const cRef = !filled(cPick) && (filled(cLo) || filled(cHi)) ? r0((cMin + cMax) / 2) : opt(cPick, carbs.ref);
   const f = opt(fPick, fatFloor(r0((lean ? lbm : w) * fatRate)));
   const kcal = opt(kPick, r0(pRef * 4 + cRef * 4 + f * 9));
   return { bmr: r0(bmr), bmrSource: source, lbm: Math.round(lbm * 10) / 10, lean, tdee: r0(bmr * act), kcal, p: pMin, pMin, pMax, pRef, c: cMin, cMin, cMax, cRef, f, kind };

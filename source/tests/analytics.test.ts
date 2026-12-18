@@ -247,8 +247,9 @@ describe("carb cycle from the 2026-11-11 measurement", () => {
     expect(t.pMax).toBe(180);
     expect(t.cMin).toBe(base.cMin);
     expect(t.cRef).toBe(base.cRef);
-    expect(t.pRef).toBe(base.pRef);
-    expect(t.kcal).toBe(base.kcal);
+    expect(t.pRef).toBe(r0((170 + 180) / 2));
+    expect(t.kcal).toBe(r0(t.pRef * 4 + t.cRef * 4 + t.f * 9));
+    expect(t.kcal).not.toBe(base.kcal);
     expect(calcTargets({ ...pr, tk: "2200" }, true).kcal).toBe(2200);
     const w = analyzeWindow({ "2026-11-06": [{ id: 1, meal: "午餐", name: "a", grams: 100, k: base.kcal - 50, p: 150, c: 200, f: 50 }] }, "2026-11-08", pr);
     const fri = w.days.find((d) => d.date === "2026-11-06")!;
@@ -260,6 +261,24 @@ describe("carb cycle from the 2026-11-11 measurement", () => {
     expect(needsTrainCarb(true, "午餐", 20)).toBe(false);
     expect(needsTrainCarb(false, "早餐", 10)).toBe(false);
     expect(needsTrainCarb(true, "早餐", 40)).toBe(false);
+  });
+  it("retargets the reference and calories when a range is filled without a calorie override", () => {
+    const base = calcTargets(pr, true);
+    const protein = calcTargets({ ...pr, pLo: "160", pHi: "180" }, true);
+    expect(protein.pRef).toBe(r0((160 + 180) / 2));
+    expect(protein.cRef).toBe(base.cRef);
+    expect(protein.kcal).toBe(r0(protein.pRef * 4 + protein.cRef * 4 + protein.f * 9));
+    expect(protein.kcal).not.toBe(base.kcal);
+    const carbs = calcTargets({ ...pr, tcLo: "200", tcHi: "260" }, true);
+    expect(carbs.pRef).toBe(base.pRef);
+    expect(carbs.cMin).toBe(200);
+    expect(carbs.cMax).toBe(260);
+    expect(carbs.cRef).toBe(r0((200 + 260) / 2));
+    expect(carbs.kcal).toBe(r0(carbs.pRef * 4 + carbs.cRef * 4 + carbs.f * 9));
+    expect(carbs.kcal).not.toBe(base.kcal);
+    const explicit = calcTargets({ ...pr, tcLo: "200", tcHi: "260", tc: "210", tk: "2300" }, true);
+    expect(explicit.cRef).toBe(210);
+    expect(explicit.kcal).toBe(2300);
   });
 });
 
@@ -506,7 +525,10 @@ describe("December day types", () => {
     const custom: Profile = { ...pr, tk: "2200", tf: "40", pLo: "168", mk: "1900", mf: "55" };
     expect(calcTargets(custom, "train")).toMatchObject({ kcal: 2200, f: 40, pMin: 168, cMin: calcTargets(pr, "train").cMin });
     expect(calcTargets(custom, "cardio")).toMatchObject({ kcal: 1900, f: 55, cMin: calcTargets(pr, "cardio").cMin, cMax: calcTargets(pr, "cardio").cMax });
-    expect(calcTargets(custom, "rest").kcal).toBe(calcTargets(pr, "rest").kcal);
+    const restCustom = calcTargets(custom, "rest");
+    expect(restCustom.pMin).toBe(168);
+    expect(restCustom.pRef).toBe(r0((restCustom.pMin + restCustom.pMax) / 2));
+    expect(restCustom.kcal).toBe(r0(restCustom.pRef * 4 + restCustom.cRef * 4 + restCustom.f * 9));
     const kinds = { "2026-12-05": "rest", "2026-12-07": "cardio" };
     expect(resolveDayKind("2026-12-05", kinds)).toBe("rest");
     expect(resolveDayKind("2026-12-06", kinds)).toBe("rest");

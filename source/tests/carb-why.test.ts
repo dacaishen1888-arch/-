@@ -25,7 +25,7 @@ describe("carb reassurance copy", () => {
     const tg = calcTargets(pr, true);
     expect(tg.pMin).toBe(150);
     expect(tg.pMax).toBe(170);
-    expect(tg.pRef).toBe(calcTargets(PROFILE_DEFAULT, true).pRef);
+    expect(tg.pRef).toBe(r0((150 + 170) / 2));
     expect(tg.cRef).toBe(180);
     expect(tg.cMin).toBe(calcTargets(PROFILE_DEFAULT, true).cMin);
     expect(tg.f).toBe(40);
