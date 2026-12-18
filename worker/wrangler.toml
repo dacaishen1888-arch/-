@@ -25,6 +25,8 @@ custom_domain = true
 #   QWEN_TOKEN_KEY     加密 D1 里的千问 token，至少 16 位随机字符串
 #   ADMIN_EMAILS       管理员邮箱，逗号分隔，例如 you@example.com
 #                      只有这些邮箱能在 App 里看到和使用智谱 Key。不要写进前端。
+# 可选绑定名 AI：Cloudflare Workers AI。纯文本在智谱免费模型失败后兜底。
+# 上线时在 Cloudflare 绑定，名字必须是 AI。不要改上面的 database_id。
 
 [secrets]
 required = ["AUTH_PEPPER", "RESEND_API_KEY", "QWEN_TOKEN_KEY", "ADMIN_EMAILS"]

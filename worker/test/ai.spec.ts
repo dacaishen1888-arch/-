@@ -37,7 +37,8 @@ describe("free built-in AI", () => {
   beforeEach(async () => {
     now = 1_700_000_000_000;
     sent = [];
-    (env as { ZHIPU_API_KEY?: string }).ZHIPU_API_KEY = "";
+    (env as { ZHIPU_API_KEY?: string; AI?: unknown }).ZHIPU_API_KEY = "";
+    (env as { AI?: unknown }).AI = undefined;
     await resetDb();
   });
 
@@ -150,5 +151,79 @@ describe("free built-in AI", () => {
     const blocked = await api("/ai/chat", { method: "POST", token, body: { messages: [{ role: "user", content: "你好" }] }, deps: mailDeps(fetchImpl) });
     expect(blocked.status).toBe(429);
     expect(((await blocked.json()) as { error: string }).error).toContain("一分钟");
+  });
+
+  it("falls back to Workers AI when every free Zhipu model returns 429", async () => {
+    (env as { ZHIPU_API_KEY?: string }).ZHIPU_API_KEY = SECRET;
+    const seen: string[] = [];
+    const models: string[] = [];
+    (env as { AI?: { run: (model: string, input: Record<string, unknown>) => Promise<unknown> } }).AI = {
+      async run(model, input) {
+        models.push(model);
+        const messages = (input.messages as { content?: string }[]) || [];
+        expect(messages.some((item) => item.content === "记一下卧推")).toBe(true);
+        return { response: "工人回复" };
+      },
+    };
+    const token = await login();
+    const res = await api("/ai/chat", {
+      method: "POST",
+      token,
+      body: { messages: [{ role: "user", content: "记一下卧推" }] },
+      deps: mailDeps(async (_input, init) => {
+        const body = JSON.parse(String(init?.body));
+        seen.push(body.model);
+        return Response.json({ error: { code: "1305", message: "该模型当前访问量过大" } }, { status: 429 });
+      }),
+    });
+    expect(res.status).toBe(200);
+    const json = await res.json() as { content: string; model: string };
+    expect(json).toEqual({ content: "工人回复", model: "@cf/qwen/qwen2.5-coder-32b-instruct" });
+    expect(seen).toEqual(["glm-4.7-flash", "glm-4-flash-250414", "glm-z1-flash"]);
+    expect(models).toEqual(["@cf/qwen/qwen2.5-coder-32b-instruct"]);
+    expect(JSON.stringify(json)).not.toContain(SECRET);
+  });
+
+  it("uses Workers AI when the Zhipu key is missing and normalizes choices", async () => {
+    let called = false;
+    (env as { AI?: { run: (model: string, input: Record<string, unknown>) => Promise<unknown> } }).AI = {
+      async run() {
+        return { choices: [{ message: { content: "选择回复" } }] };
+      },
+    };
+    const token = await login();
+    const res = await api("/ai/chat", {
+      method: "POST",
+      token,
+      body: { messages: [{ role: "user", content: "你好" }] },
+      deps: mailDeps(async () => { called = true; return new Response("no"); }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ content: "选择回复", model: "@cf/qwen/qwen2.5-coder-32b-instruct" });
+    expect(called).toBe(false);
+  });
+
+  it("returns 503 when Zhipu is exhausted and Workers AI is missing or fails", async () => {
+    (env as { ZHIPU_API_KEY?: string }).ZHIPU_API_KEY = SECRET;
+    const token = await login();
+    const exhausted = await api("/ai/chat", {
+      method: "POST",
+      token,
+      body: { messages: [{ role: "user", content: "你好" }] },
+      deps: mailDeps(async () => Response.json({ error: { message: "busy" } }, { status: 503 })),
+    });
+    expect(exhausted.status).toBe(503);
+    expect(((await exhausted.json()) as { error: string }).error).toContain("免费 AI");
+
+    (env as { AI?: { run: (model: string, input: Record<string, unknown>) => Promise<unknown> } }).AI = {
+      async run() { throw new Error("workers down"); },
+    };
+    const both = await api("/ai/chat", {
+      method: "POST",
+      token,
+      body: { messages: [{ role: "user", content: "你好" }] },
+      deps: mailDeps(async () => { throw new Error("network"); }),
+    });
+    expect(both.status).toBe(503);
   });
 });

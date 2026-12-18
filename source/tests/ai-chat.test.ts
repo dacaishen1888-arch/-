@@ -163,6 +163,34 @@ describe("milk nutrition and stated grams", () => {
     expect(unread.missing).toBe(true);
     expect(entriesFromPending([pendingFromHit(unread)], "午餐")).toEqual([]);
   });
+
+  it("keeps food and lifts from the model, and does not log a training question", () => {
+    const sys = buildChatMessages([], [], "卧推120kg").find((m) => m.role === "system")?.content || "";
+    expect(sys).toContain("lifts");
+    expect(sys).toContain("训练");
+    const raw = JSON.stringify({
+      intent: "record",
+      reply: "记下了",
+      pending: [{ name: "鸡胸肉", grams: 200, kcal: 330, protein: 62, carbs: 0, fat: 7, meal: "午餐" }],
+      lifts: [{ name: "卧推", kg: 100, reps: 8, sets: 4, part: "push" }],
+    });
+    const turn = resolveTurn([], "午饭吃了鸡胸肉200g，卧推100kg 4组8次", raw, "2026-12-18");
+    expect(turn.intent).not.toBe("chat");
+    expect(turn.pending.some((item) => item.name.includes("鸡胸") && item.grams === 200)).toBe(true);
+    expect(turn.lifts?.[0]).toMatchObject({ name: "卧推", kg: 100, reps: 8, sets: 4, part: "push" });
+    const local = resolveTurn([], "午饭吃了鸡胸肉200g米饭150g，下午练推卧推100kg 4组8次", "not json", "2026-12-18");
+    expect(local.pending.map((item) => item.name)).toEqual(expect.arrayContaining([expect.stringContaining("鸡胸"), expect.stringContaining("米饭")]));
+    expect(local.lifts?.[0]).toMatchObject({ name: "卧推", kg: 100, reps: 8, sets: 4 });
+    const ask = resolveTurn([], "卧推怎么突破", JSON.stringify({
+      intent: "record",
+      reply: "先把组数做满再加重。",
+      pending: [{ name: "卧推", grams: 100, kcal: 1, protein: 1, carbs: 1, fat: 1 }],
+      lifts: [{ name: "卧推", kg: 100, reps: 8, sets: 4, part: "push" }],
+    }), "2026-12-18");
+    expect(ask.intent).toBe("chat");
+    expect(ask.lifts).toBeUndefined();
+    expect(ask.reply).toContain("没有记入训练");
+  });
 });
 
 describe("callAiRaw", () => {
