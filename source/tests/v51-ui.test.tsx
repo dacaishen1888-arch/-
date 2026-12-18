@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import App from "../src/App";
+import { calcTargets, PROFILE_DEFAULT } from "../src/logic";
 
 describe("v51 surfaces", () => {
   afterEach(() => cleanup());
@@ -17,24 +18,25 @@ describe("v51 surfaces", () => {
     render(<App />);
     fireEvent.change(screen.getByLabelText("日期"), { target: { value: "2026-12-16" } });
     expect(screen.queryByTestId("today-summary")).toBeNull();
+    const train = calcTargets(PROFILE_DEFAULT, "train");
     const analysis = screen.getByTestId("today-analysis");
-    expect(analysis.textContent).toContain("还可吃2115");
-    expect(analysis.textContent).toContain("还差160g");
-    expect(analysis.textContent).toContain("还差220g");
-    expect(analysis.textContent).toContain("还可吃51g");
+    expect(analysis.textContent).toContain(`还可吃${train.kcal}`);
+    expect(analysis.textContent).toContain(`还差${train.pMin}g`);
+    expect(analysis.textContent).toContain(`还差${train.cMin}g`);
+    expect(analysis.textContent).toContain(`还可吃${train.f}g`);
     expect(within(analysis).getByRole("button", { name: "一周计划" })).toBeTruthy();
-    expect(screen.getByTestId("left").textContent).toBe("2115");
+    expect(screen.getByTestId("left").textContent).toBe(String(train.kcal));
     expect(screen.getByRole("img", { name: /热量/ }).textContent).toContain("还可以吃");
     expect(screen.getByRole("heading", { name: "今日圆环" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "数据分析" }));
     fireEvent.click(screen.getByRole("button", { name: "🗓 计划" }));
     const wed = screen.getByTestId("plan-3");
-    expect(wed.textContent).toContain("2115");
+    expect(wed.textContent).toContain(String(train.kcal));
     fireEvent.click(wed);
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "休息" }));
     expect(screen.getByRole("dialog").textContent).toContain("休息日·低碳");
     fireEvent.click(screen.getByRole("button", { name: "今日" }));
-    expect(screen.getByTestId("today-analysis").textContent).toContain("还可吃1725");
+    expect(screen.getByTestId("today-analysis").textContent).toContain(`还可吃${calcTargets(PROFILE_DEFAULT, "rest").kcal}`);
     expect(screen.getByTestId("day-type").getAttribute("data-kind")).toBe("rest");
     expect(screen.getByTestId("day-type").getAttribute("data-manual")).toBe("0");
   });

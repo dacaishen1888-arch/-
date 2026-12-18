@@ -1,6 +1,7 @@
 import { estimateKnown, foodsMatch, looksLikeLabel, parseUtterance, pendingFromLabel, sameDish, type LocalHit } from "./commonFoods";
 import { parseMealLog, talkCommand, type MealFood, type MealLog, type MealTotals } from "./parseMeal";
 import { formatShanghai, r0, type Food } from "./logic";
+import { foodRemainder, parseTrainUtterance, type TrainDraft } from "./train";
 
 export type AiCfg = { key: string; base: string; tm: string; vm: string };
 export const AI_DEF: AiCfg = { key: "", base: "https://open.bigmodel.cn/api/paas/v4", tm: "glm-4.7-flash", vm: "glm-4.6v-flash" };
@@ -46,6 +47,8 @@ export type TurnResult = {
   format?: ReplyFormat;
   /** Remember this format for later turns on this phone. */
   lock?: boolean;
+  /** 同一句里识别出的训练。问句不会带这个字段。 */
+  lifts?: TrainDraft[];
 };
 
 export type TurnPref = { format?: ReplyFormat };
@@ -70,12 +73,12 @@ export function saveTalk(messages: StoredMsg[], format: ReplyFormat | ""): boole
   } catch { return false; }
 }
 
-const AI_SYS = `你是中餐营养估算助手，在手机上用简短中文和用户聊天。
-用户可能要记下几种食物，也可能只是问营养问题，或修改还没确认的待添加清单。
+const AI_SYS = `你是饮食和训练记录助手，在手机上用简短中文和用户聊天。
+用户可能要记下几种食物，也可能在说练了什么，也可能只是问营养或训练问题，或修改还没确认的待添加清单。
 你看不到用户的历史饮食记录、体重、隐私日志，禁止编造“你今天已经吃了多少”。
 所有热量和营养都是估算，不是检测结果。
 只输出严格 JSON，不要 markdown，不要解释在 JSON 外面：
-{"intent":"record"|"revise"|"chat","reply":"给用户的简短中文","pending":[{"name":"食物","grams":数字,"kcal":数字,"protein":数字,"carbs":数字,"fat":数字,"meal":"早餐|训练后|午餐|晚餐|加餐|"}]|null}
+{"intent":"record"|"revise"|"chat","reply":"给用户的简短中文","pending":[{"name":"食物","grams":数字,"kcal":数字,"protein":数字,"carbs":数字,"fat":数字,"meal":"早餐|训练后|午餐|晚餐|加餐|"}]|null,"lifts":[{"name":"动作","kg":数字,"reps":数字,"sets":数字,"part":"push|pull|legs|cardio|custom"}]|null}
 规则：
 - record：用户在描述要记下的食物，可以一次多种。pending 是完整列表，每种食物单独一条。同名才合并克数，禁止把多种食物收成一条「包装食品」。
 - revise：用户在改待添加（改克数、换食物、删掉、再加）。pending 仍是完整列表，仍然每种一条。
@@ -87,7 +90,11 @@ const AI_SYS = `你是中餐营养估算助手，在手机上用简短中文和�
 - 用户没说某一餐时 meal 用空字符串。不要决定日期。
 - 一行里多种食物即使没有顿号也要拆开。克数可以写在名字前面：100g糖黄糕是糖黄糕 100 克；30个豆腐的 30 是克数，不是 30 个。
 - 用户给出整餐热量、蛋白质、脂肪、碳水时，reply 保留这些合计，不要改成另一套估算。用户说分开计算时，按每种食物列出克数、蛋白质、脂肪、碳水、热量。
-- reply 提醒这些是估算，而且还没写入饮食记录，需要用户点确认添加。`;
+- reply 提醒这些是估算，而且还没写入饮食记录，需要用户点确认添加。
+- 食物和训练都要自动识别。力量如「卧推120kg 4组×4次」「上斜哑铃卧推40kg 10次 4组」「硬拉150kg 3组3次」「引体向上一共100个」「高位下拉80kg 4x12，划船70kg 4x10」。有氧如「楼梯机阻力10 50分钟」「爬坡40分钟」「跑步5公里30分钟」。
+- 训练写进 lifts，不要写进 pending。kg 是重量或阻力，力量的 reps 是每次次数、sets 是组数；有氧 reps 是分钟、sets 为 1、kg 是阻力。part 用 push、pull、legs、cardio 或 custom。没有训练时 lifts 为 null。
+- 同一句话里既有食物又有训练时，pending 只放食物，lifts 只放训练，两种都要有。
+- 问饮食或训练问题（怎么、为什么、热量高吗、怎么突破）时 intent 为 chat，pending 和 lifts 都为 null，不要记成记录。`;
 
 export const LABEL_SYS = `你在读中国食品包装上的营养成分表。只输出 JSON，不要 markdown：
 {"readable":true,"name":"产品名","basis":"100g","servingGrams":null,"energy":266,"energyUnit":"kJ","protein":3,"fat":3.8,"carbs":4.4,"barcode":"","note":""}
@@ -436,7 +443,65 @@ function rowName(x: Record<string, unknown>): string {
   return String(x.name ?? x.食物 ?? x.名称 ?? "").trim();
 }
 
-export function parseModelPayload(raw: string): { intent: TurnResult["intent"] | ""; reply: string; pending: PendingFood[] | null; items: PendingFood[]; ops: { op: string; name: string }[]; explicitPending: boolean } {
+const LIFT_PARTS = new Set<TrainDraft["part"]>(["push", "pull", "legs", "cardio", "rest", "custom"]);
+
+function inferPart(name: string): TrainDraft["part"] {
+  if (/楼梯|跑步|椭圆|单车|爬坡/.test(name)) return "cardio";
+  if (/卧推|肩推|侧平举|臂屈伸|夹胸|飞鸟|推举/.test(name)) return "push";
+  if (/引体|划船|下拉|弯举|面拉/.test(name)) return "pull";
+  if (/深蹲|硬拉|腿举|腿屈|腿弯|提踵|分腿蹲/.test(name)) return "legs";
+  return "custom";
+}
+
+function readLifts(value: unknown): TrainDraft[] {
+  if (!Array.isArray(value)) return [];
+  const out: TrainDraft[] = [];
+  for (const row of value) {
+    if (!row || typeof row !== "object") continue;
+    const item = row as Record<string, unknown>;
+    const name = String(item.name ?? item.动作 ?? "").trim().slice(0, 24);
+    if (!name || /^(食物|名称|name)$/i.test(name)) continue;
+    const partRaw = String(item.part ?? item.部位 ?? "");
+    const kg = Number(item.kg ?? item.weight ?? item.重量 ?? item.阻力 ?? 0);
+    const reps = Number(item.reps ?? item.次数 ?? item.分钟 ?? 0);
+    const sets = Number(item.sets ?? item.组数 ?? 1);
+    if (!(reps > 0) && !(kg > 0)) continue;
+    out.push({
+      name,
+      kg: kg > 0 ? kg : 0,
+      reps: reps > 0 ? Math.round(reps) : 1,
+      sets: Math.max(1, Math.round(sets > 0 ? sets : 1)),
+      part: LIFT_PARTS.has(partRaw as TrainDraft["part"]) ? partRaw as TrainDraft["part"] : inferPart(name),
+    });
+  }
+  return out;
+}
+
+function mealSource(userText: string): string {
+  if (looksLikeLabel(userText) || parseTrainUtterance(userText)?.kind !== "log") return userText;
+  return foodRemainder(userText).replace(/(\d+(?:\.\d+)?\s*(?:g|克|ml|毫升))\s*(?=[\u4e00-\u9fff])/gi, "$1、");
+}
+
+function collectLifts(userText: string, raw?: string): TrainDraft[] {
+  const train = parseTrainUtterance(userText);
+  if (train?.kind === "ask") return [];
+  if (classifyUserText(userText) === "question" && train?.kind !== "log") return [];
+  if (raw) {
+    try {
+      const modelLifts = parseModelPayload(raw).lifts;
+      if (modelLifts.length) return modelLifts;
+    } catch { /* 模型没给结构时用本地识别 */ }
+  }
+  return train?.kind === "log" ? train.lifts : [];
+}
+
+function finishTurn(turn: TurnResult, userText: string, raw?: string): TurnResult {
+  if (turn.intent === "chat") return turn;
+  const lifts = collectLifts(userText, raw);
+  return lifts.length ? { ...turn, lifts } : turn;
+}
+
+export function parseModelPayload(raw: string): { intent: TurnResult["intent"] | ""; reply: string; pending: PendingFood[] | null; items: PendingFood[]; ops: { op: string; name: string }[]; explicitPending: boolean; lifts: TrainDraft[] } {
   const o0 = parseLoose(raw);
   const o = Array.isArray(o0) ? { items: o0 } : o0;
   const rec = (o && typeof o === "object" ? o : {}) as Record<string, unknown>;
@@ -453,7 +518,8 @@ export function parseModelPayload(raw: string): { intent: TurnResult["intent"] |
   const readItem = (x: Record<string, unknown>) => asItem(x, "ai", scopeFor(rowName(x), raw, names));
   const pending = explicitPending ? (rec.pending == null ? null : pendingRows.map(readItem).filter((x): x is PendingFood => !!x)) : null;
   const items = (pending ? pendingRows : itemRows).map(readItem).filter((x): x is PendingFood => !!x);
-  return { intent, reply, pending, items, ops, explicitPending };
+  const lifts = readLifts(rec.lifts ?? rec.training ?? rec.train);
+  return { intent, reply, pending, items, ops, explicitPending, lifts };
 }
 
 function dedupeIncoming(items: PendingFood[]): PendingFood[] {
@@ -661,34 +727,36 @@ export function addLocalHit(prev: PendingFood[], hit: LocalHit, meal?: string): 
 export function fallbackTurn(prev: PendingFood[], userText: string, today: string, library?: readonly Food[], pref?: TurnPref): TurnResult | null {
   const commanded = commandTurn(prev, userText, pref);
   if (commanded) return commanded;
-  const mealFirst = parseMealLog(userText, library);
+  const source = mealSource(userText).trim();
+  if (!source) return null;
+  const mealFirst = parseMealLog(source, library);
   const hintedFirst = dateHint(userText, today);
-  if (!looksLikeLabel(userText) && hasManyPortions(mealFirst)) return turnFromLocal(prev, mealFirst, userText, hintedFirst, undefined, pref);
-  if (looksLikeLabel(userText)) {
+  if (!looksLikeLabel(source) && hasManyPortions(mealFirst)) return finishTurn(turnFromLocal(prev, mealFirst, source, hintedFirst, undefined, pref), userText);
+  if (looksLikeLabel(source)) {
     const label = pendingFromLabel(userText, userText);
     const item = pendingFromHit({ name: label.name, grams: label.grams, kcal: label.kcal, protein: label.protein, carbs: label.carbs, fat: label.fat, missing: label.missing });
     const i = prev.findIndex((p) => foodsMatch(p.name, item.name));
     const pending = i < 0 ? [...prev, item] : prev.map((p, idx) => (idx === i ? { ...item, id: p.id, meal: p.meal || item.meal } : p));
-    return { intent: "record", pending, reply: dedupeSentences(label.reply), date: dateHint(userText, today) };
+    return finishTurn({ intent: "record", pending, reply: dedupeSentences(label.reply), date: dateHint(userText, today) }, userText);
   }
-  const u = parseUtterance(userText, library);
+  const u = parseUtterance(source, library);
   const hinted = u.kind === "question" ? null : dateHint(userText, today);
-  const meal = parseMealLog(userText, library);
+  const meal = parseMealLog(source, library);
   if (meal.kind === "grams" && prev.length === 1 && meal.grams) {
     const p = scalePending(prev[0], meal.grams);
-    return { intent: "revise", pending: [p], reply: `已按 ${meal.grams}g 估算 ${p.name}。点确认添加才会写入。`, date: hinted };
+    return finishTurn({ intent: "revise", pending: [p], reply: `已按 ${meal.grams}g 估算 ${p.name}。点确认添加才会写入。`, date: hinted }, userText);
   }
-  if (useLocal(meal)) return turnFromLocal(prev, meal, userText, hinted, undefined, pref);
+  if (useLocal(meal)) return finishTurn(turnFromLocal(prev, meal, source, hinted, undefined, pref), userText);
   if (u.kind === "question" || u.kind === "none") return null;
-  if (u.kind === "clear") return { intent: "revise", pending: [], reply: "已清空待添加。饮食记录没有改动。", date: hinted };
+  if (u.kind === "clear") return finishTurn({ intent: "revise", pending: [], reply: "已清空待添加。饮食记录没有改动。", date: hinted }, userText);
   if (u.kind === "grams") {
     if (prev.length !== 1 || !(u.grams && u.grams > 0)) return null;
     const p = scalePending(prev[0], u.grams);
-    return { intent: "revise", pending: [p], reply: `已按 ${u.grams}g 估算 ${p.name}。点确认添加才会写入。`, date: hinted };
+    return finishTurn({ intent: "revise", pending: [p], reply: `已按 ${u.grams}g 估算 ${p.name}。点确认添加才会写入。`, date: hinted }, userText);
   }
   if (u.kind === "remove") {
     const next = prev.filter((p) => !u.names.some((n) => foodsMatch(p.name, n)) && !u.names.some((n) => p.name.includes(n)));
-    return { intent: "revise", pending: next, reply: "已从待添加拿掉。饮食记录没有改动。", date: hinted };
+    return finishTurn({ intent: "revise", pending: next, reply: "已从待添加拿掉。饮食记录没有改动。", date: hinted }, userText);
   }
   const next = [...prev];
   if (u.kind === "revise" && u.grams && u.target) {
@@ -698,7 +766,7 @@ export function fallbackTurn(prev: PendingFood[], userText: string, today: strin
       const known = estimateKnown(u.target, u.grams, library);
       if (known) next.push(pendingFromHit(known));
     }
-    return { intent: "revise", pending: next, reply: localSummary(next, true), date: hinted };
+    return finishTurn({ intent: "revise", pending: next, reply: localSummary(next, true), date: hinted }, userText);
   }
   for (const hit of u.foods) {
     const item = pendingFromHit(hit);
@@ -708,7 +776,7 @@ export function fallbackTurn(prev: PendingFood[], userText: string, today: strin
     else next[i] = { ...item, id: next[i].id, meal: item.meal || next[i].meal };
   }
   if (!u.foods.length) return null;
-  return { intent: u.kind === "record" ? "record" : "revise", pending: next, reply: localSummary(next, true), date: hinted };
+  return finishTurn({ intent: u.kind === "record" ? "record" : "revise", pending: next, reply: localSummary(next, true), date: hinted }, userText);
 }
 
 function supplement(next: PendingFood[], userText: string, library?: readonly Food[]): PendingFood[] {
@@ -726,22 +794,31 @@ function supplement(next: PendingFood[], userText: string, library?: readonly Fo
 export function resolveTurn(prev: PendingFood[], userText: string, raw: string, today: string, library?: readonly Food[], pref?: TurnPref): TurnResult {
   const commanded = commandTurn(prev, userText, pref);
   if (commanded) return commanded;
-  const local = classifyUserText(userText);
+  if (parseTrainUtterance(userText)?.kind === "ask") {
+    let reply = "这是训练问题，没有记入训练记录，也没有改饮食。";
+    try {
+      const peeked = parseModelPayload(raw);
+      if (peeked.reply) reply = /没有记入训练/.test(peeked.reply) ? peeked.reply : `${peeked.reply} 没有记入训练记录，也没有改饮食。`;
+    } catch { /* 问句仍然不能记成训练 */ }
+    return { intent: "chat", pending: prev, reply, date: null };
+  }
+  const source = mealSource(userText).trim();
+  const local = classifyUserText(source || userText);
   const hinted = local === "question" ? null : dateHint(userText, today);
-  const gavePortion = portionsFromText(userText).length > 0;
-  const uttered = parseUtterance(userText, library);
+  const gavePortion = portionsFromText(source || userText).length > 0;
+  const uttered = parseUtterance(source || userText, library);
   const utteredFood = (uttered.kind === "record" || uttered.kind === "add" || uttered.kind === "revise") && uttered.foods.length > 0;
-  const meal = parseMealLog(userText, library);
+  const meal = source ? parseMealLog(source, library) : { kind: "none" as const, foods: [], names: [] };
   if (looksLikeLabel(userText)) {
     const labeled = fallbackTurn(prev, userText, today, library, pref);
     if (labeled) return labeled;
   }
-  if (local !== "question" && hasManyPortions(meal)) return turnFromLocal(prev, meal, userText, hinted, raw, pref);
+  if (source && local !== "question" && hasManyPortions(meal)) return finishTurn(turnFromLocal(prev, meal, source, hinted, raw, pref), userText, raw);
   if (meal.kind === "grams" && prev.length === 1 && meal.grams) {
     const p = scalePending(withBase(prev[0]), meal.grams);
-    return { intent: "revise", pending: [p], reply: `已按 ${meal.grams}g 估算 ${p.name}。点确认添加才会写入。`, date: hinted };
+    return finishTurn({ intent: "revise", pending: [p], reply: `已按 ${meal.grams}g 估算 ${p.name}。点确认添加才会写入。`, date: hinted }, userText, raw);
   }
-  if (local !== "question" && useLocal(meal)) return turnFromLocal(prev, meal, userText, hinted, raw, pref);
+  if (source && local !== "question" && useLocal(meal)) return finishTurn(turnFromLocal(prev, meal, source, hinted, raw, pref), userText, raw);
   if (local === "question" && !gavePortion) {
     let reply = "这是营养问题，我不会把它记成食物，也不会改饮食记录。";
     try {
@@ -757,27 +834,27 @@ export function resolveTurn(prev: PendingFood[], userText: string, raw: string, 
     if (fb) return fb;
     return { intent: "chat", pending: prev, reply: "", error: e instanceof Error ? e.message : "AI返回内容无法解析", date: null };
   }
-  if (parsed.intent === "chat" && !gavePortion && local !== "food" && !utteredFood) {
+  if (parsed.intent === "chat" && !gavePortion && local !== "food" && !utteredFood && parseTrainUtterance(userText)?.kind !== "log") {
     const reply = parsed.reply || "这是营养问题，我不会把它记成食物，也不会改饮食记录。";
     return { intent: "chat", pending: prev, reply, date: null };
   }
   if (/清空|都不要了|不用记了|取消这些/.test(userText)) {
-    return { intent: "revise", pending: [], reply: parsed.reply || "已清空待添加。饮食记录没有改动。", date: hinted };
+    return finishTurn({ intent: "revise", pending: [], reply: parsed.reply || "已清空待添加。饮食记录没有改动。", date: hinted }, userText, raw);
   }
   const incoming = parsed.pending ?? parsed.items;
-  let next = parsed.explicitPending && parsed.pending != null ? keepUnmentioned(prev, dedupeIncoming(parsed.pending).map((it) => reconcile(prev, it)), userText) : upsert(prev, incoming);
+  let next = parsed.explicitPending && parsed.pending != null ? keepUnmentioned(prev, dedupeIncoming(parsed.pending).map((it) => reconcile(prev, it)), source || userText) : upsert(prev, incoming);
   for (const op of parsed.ops) {
     if (op.op === "remove" && op.name) next = next.filter((p) => normName(p.name) !== normName(op.name) && !foodsMatch(p.name, op.name));
   }
   if (/去掉|删掉|不要/.test(userText)) {
     next = next.filter((p) => !userText.includes(p.name) && !(uttered.kind === "remove" && uttered.names.some((n) => foodsMatch(p.name, n))));
   }
-  const applied = applyPortions(next.length ? next : prev, userText, parsed.reply);
+  const applied = applyPortions(next.length ? next : prev, source || userText, parsed.reply);
   const names = applied.pending.map((p) => p.name);
   next = applied.pending.map((p) => (p.missing ? hydrateMissing(p, raw, names, library) : p));
-  next = supplement(next, userText, library);
+  next = supplement(next, source || userText, library);
   if (!next.length) {
-    return { intent: parsed.intent || "record", pending: prev, reply: parsed.reply || "没有识别出要记录的食物，待添加没有改。", date: hinted };
+    return finishTurn({ intent: parsed.intent || "record", pending: prev, reply: parsed.reply || "没有识别出要记录的食物，待添加没有改。", date: hinted }, userText, raw);
   }
   let reply = parsed.reply || `整理了 ${next.length} 样待添加。这是估算，点确认添加才会写入记录。`;
   if (applied.applied && asksForGrams(reply)) {
@@ -785,7 +862,7 @@ export function resolveTurn(prev: PendingFood[], userText: string, raw: string, 
   } else if ((parsed.intent === "chat" || !parsed.reply) && utteredFood) {
     reply = localSummary(next);
   }
-  return { intent: parsed.intent === "chat" ? "revise" : (parsed.intent || "record"), pending: next, reply: dedupeSentences(reply), date: hinted };
+  return finishTurn({ intent: parsed.intent === "chat" ? "revise" : (parsed.intent || "record"), pending: next, reply: dedupeSentences(reply), date: hinted }, userText, raw);
 }
 
 export type ChatMsg = { role: "user" | "assistant"; content: string };

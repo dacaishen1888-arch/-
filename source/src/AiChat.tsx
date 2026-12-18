@@ -12,7 +12,45 @@ import { formatTrainReply, parseTrainUtterance, type TrainDraft } from "./train"
 
 const MEAL_C: Record<string, string> = { "早餐": "#f0c85a", "训练后": "#ff7aa2", "午餐": "#e2b6f2", "晚餐": "#d08ae0", "加餐": "#ffb086" };
 
-type Msg = { id: string; role: "user" | "assistant"; text: string };
+type FoodSnap = { when: string; ids: number[]; items: PendingFood[] };
+type TrainSnap = { when: string; ids: number[]; lifts: TrainDraft[] };
+type Msg = { id: string; role: "user" | "assistant"; text: string; food?: FoodSnap; train?: TrainSnap };
+
+const SAMPLES = ["鸡胸200g+米饭150g", "卧推120kg 4组×4次", "楼梯机阻力10 50分钟"];
+
+function trimNum(n: number): string {
+  const r = Math.round(n * 10) / 10;
+  return Number.isInteger(r) ? String(r) : r.toFixed(1);
+}
+
+function trainStat(lift: TrainDraft): string {
+  if (lift.part === "cardio") return `${lift.kg > 0 ? `阻力 ${lift.kg} · ` : ""}${lift.reps} 分钟`;
+  return `${lift.kg > 0 ? `${lift.kg}kg × ` : ""}${lift.reps}次 × ${lift.sets}组`;
+}
+
+function answerTrain(text: string): string {
+  const tail = "没有记入训练记录，也没有改饮食。";
+  if (/卧推/.test(text)) return `卧推要往上走，先用现在的重量把每组次数做满，再加 2.5kg。肩胛收稳，杠铃降到胸口附近再推起，组间休息大约 2 分钟。${tail}`;
+  if (/深蹲|硬拉/.test(text)) return `先把腰背绷紧、每次做完整，同重量能多做 1 到 2 次再加重。${tail}`;
+  if (/引体/.test(text)) return `可以先分组把个数做满，再慢慢减少借力。${tail}`;
+  if (/楼梯|跑步|有氧|爬坡/.test(text)) return `有氧按还能说短句的强度来就好，时间和阻力说清楚我可以帮你记。${tail}`;
+  return `这是训练问题。${tail}`;
+}
+
+const markSvg = (
+  <svg width="18" height="18" viewBox="0 0 32 32" aria-hidden="true">
+    <defs><linearGradient id="ctCoach" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#fff6ea" /><stop offset="0.5" stopColor="#e3b34c" /><stop offset="1" stopColor="#d4376c" /></linearGradient></defs>
+    <circle cx="16" cy="16" r="11" fill="none" stroke="url(#ctCoach)" strokeWidth="1.6" />
+    <path fill="url(#ctCoach)" d="M16 6l1.5 6 6.2 1.5-6.2 1.6L16 21.4 14.5 15 8.3 13.5 14.5 12z" />
+  </svg>
+);
+const xSvg = <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>;
+const trashSvg = <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6 4.5V3.2h4V4.5M4.2 4.5l.6 8.2h6.4l.6-8.2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+const gearSvg = <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M8 2.2v1.6M8 12.2v1.6M2.2 8h1.6M12.2 8h1.6M4 4l1.1 1.1M10.9 10.9L12 12M12 4l-1.1 1.1M5.1 10.9L4 12" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>;
+const camSvg = <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 6.2h2.2l1-1.6h5.6l1 1.6H15a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7.2a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" strokeWidth="1.4" /><circle cx="9" cy="10.2" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>;
+const albumSvg = <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2.5" y="3.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M4 12.5l3-3 2 2 2.2-2.4L14 12.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg>;
+const scanSvg = <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 6V3.8A.8.8 0 0 1 3.8 3H6M12 3h2.2a.8.8 0 0 1 .8.8V6M15 12v2.2a.8.8 0 0 1-.8.8H12M6 15H3.8a.8.8 0 0 1-.8-.8V12M3 9h12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>;
+const sendSvg = <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" fill="none" stroke="#1a1008" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 type BarFood = { n: string; k: number; p: number; c: number; f: number; g: number; u: string; t?: string; mine?: boolean; servingG?: number };
 
 const downscale = (file: File): Promise<string> => new Promise((res, rej) => {
@@ -96,10 +134,10 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   const [scan, setScan] = useState(false);
   const [foodsOpen, setFoodsOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
-  const [lastFood, setLastFood] = useState<{ when: string; ids: number[]; items: PendingFood[] } | null>(null);
-  const [lastTrain, setLastTrain] = useState<{ when: string; ids: number[]; text: string } | null>(null);
-  const lastFoodRef = useRef<{ when: string; ids: number[]; items: PendingFood[] } | null>(null);
+  const lastFoodRef = useRef<FoodSnap | null>(null);
   const box = useRef<HTMLDivElement | null>(null);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const vid = useRef<HTMLVideoElement | null>(null);
   const stopRef = useRef<(() => void) | null>(null);
   const lock = useRef(false);
@@ -113,15 +151,15 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   useEffect(() => { box.current?.scrollTo({ top: box.current.scrollHeight }); }, [messages, busy]);
   useEffect(() => () => stopRef.current?.(), []);
 
-  const pushBot = (text: string) => {
+  const pushBot = (text: string, extra?: { food?: FoodSnap; train?: TrainSnap }) => {
     const clean = dedupeSentences(text);
     setMessages((m) => {
       const last = [...m].reverse().find((x) => x.role === "assistant");
-      if (last && last.text === clean) return m;
-      return [...m, { id: newPendingId(), role: "assistant", text: clean }];
+      if (last && last.text === clean && !extra?.food && !extra?.train) return m;
+      return [...m, { id: newPendingId(), role: "assistant", text: clean, ...extra }];
     });
   };
-  const applyTurn = (turn: { pending: PendingFood[]; reply: string; date: string | null; intent: string; error?: string; format?: ReplyFormat; lock?: boolean }) => {
+  const applyTurn = (turn: { pending: PendingFood[]; reply: string; date: string | null; intent: string; error?: string; format?: ReplyFormat; lock?: boolean; lifts?: TrainDraft[] }) => {
     if (turn.error) setErr(`${turn.error}。饮食记录没有改动。`);
     if (turn.lock && turn.format) setFormat(turn.format);
     if (turn.date && turn.intent !== "chat") { dateRef.current = turn.date; setDate(turn.date); }
@@ -129,66 +167,66 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
       const remembered = turn.pending.filter((p) => !p.missing).map(pendingToFood);
       if (remembered.length) onRemember(remembered);
     }
-    let committed = false;
     const ready = turn.pending.filter((p) => !p.missing);
     const held = turn.pending.filter((p) => p.missing);
+    const when = turn.date || dateRef.current;
+    let foodSnap: FoodSnap | undefined;
     if (direct && turn.intent !== "chat" && !turn.error && ready.length) {
-      const when = turn.date || dateRef.current;
       const revising = turn.intent === "revise" && !!lastFoodRef.current;
       const ids = revising
         ? (onReplace?.(lastFoodRef.current!.when, lastFoodRef.current!.ids, ready) || [])
         : (onCommit(ready, when) || []);
-      const saved = { when, ids: Array.isArray(ids) ? ids : [], items: ready };
-      lastFoodRef.current = saved;
-      setLastFood(saved);
+      foodSnap = { when: revising ? lastFoodRef.current!.when : when, ids: Array.isArray(ids) ? ids : [], items: ready };
+      lastFoodRef.current = foodSnap;
       setPending(held);
-      committed = true;
-    } else setPending(turn.pending);
-    let reply = turn.reply || (turn.error ? "没有解析出内容，饮食记录没有改动。" : "…");
-    if (committed) {
-      const when = turn.date || dateRef.current;
-      reply = reply.replace(/点确认添加才会写入。?/g, "").replace(/还没写入饮食记录。?/g, "").replace(/需要用户点确认添加。?/g, "").trim();
-      reply = `${reply}\n已记入 ${when}。可点撤销，或改克数。`.trim();
+    } else if (turn.intent !== "chat" && (turn.pending.length > 0 || /清空|待添加/.test(turn.reply))) setPending(turn.pending);
+    let trainSnap: TrainSnap | undefined;
+    if (turn.intent !== "chat" && !turn.error && turn.lifts?.length && onTrain) {
+      const ids = onTrain(turn.lifts, when) || [];
+      trainSnap = { when, ids: Array.isArray(ids) ? ids : [], lifts: turn.lifts };
     }
-    pushBot(reply);
+    let reply = turn.reply || (turn.error ? "没有解析出内容，饮食记录没有改动。" : "…");
+    if (foodSnap || trainSnap) {
+      const bits = [
+        foodSnap ? foodSnap.items.map((p) => `${p.name} ${Math.round(p.grams)}g`).join("、") : "",
+        trainSnap ? formatTrainReply(trainSnap.lifts) : "",
+      ].filter(Boolean);
+      reply = `已记入 ${when}：${bits.join("；")}。可点撤销，或改克数。`;
+    }
+    pushBot(reply, { food: foodSnap, train: trainSnap });
   };
 
   const sendText = async (text: string) => {
     const shown = text.trim();
-    if (!shown || busy) { if (!shown) setErr("先说一下吃了什么，或问一个营养问题"); return; }
+    if (!shown || busy) { if (!shown) setErr("先说一下吃了什么或练了什么"); return; }
     if (looksLikeApiKey(shown)) { setErr(aiRoute() === "legacy" || aiRoute() === "need-zhipu" || aiRoute() === "zhipu" || aiRoute() === "qwen-zhipu" ? "请到设置里填写智谱 Key。对话不会保存或上传这段文字。" : "请点「接入千问」，粘贴阿里云百炼 API Key。对话不会保存或上传这段文字。"); return; }
     setErr(""); setNeedQwen(false); setBusy(true); setTxt("");
-    const train = parseTrainUtterance(shown);
-    if (train) {
-      setMessages((m) => [...m, { id: newPendingId(), role: "user", text: shown }]);
-      if (train.kind === "log") {
-        const when = dateRef.current;
-        const ids = onTrain?.(train.lifts, when) || [];
-        const text = formatTrainReply(train.lifts);
-        setLastTrain({ when, ids: Array.isArray(ids) ? ids : [], text });
-        pushBot(`已记入 ${when} 的训练：${text}。没有改饮食记录。`);
-      } else if (train.kind === "ask") pushBot("这是训练问题，没有记入训练记录，也没有改饮食。");
-      else pushBot("可以说成「卧推120kg 4组×4次」「引体向上100个」或「楼梯机阻力10 50分钟」，这样才会记入训练。");
-      setBusy(false);
-      return;
-    }
     setMessages((m) => [...m, { id: newPendingId(), role: "user", text: shown }]);
+    const train = parseTrainUtterance(shown);
     const route = aiRoute();
     const noModel = route === "need-qwen" || route === "need-zhipu" || (route === "legacy" && !loadAi().key.trim());
+    const foodQuestion = /[?？]|吗|多少|为什么|热量高|怎么样|如何/.test(shown) && !/吃了|记一下|再加|改成/.test(shown);
     const blocked = (message: string) => {
       setNeedQwen(route === "need-qwen");
       setErr(message);
       pushBot(message);
     };
+    const localFast = noModel || route === "builtin" || looksLikeLabel(shown);
     try {
-      if (noModel || route === "builtin" || looksLikeLabel(shown)) {
-        if (/[?？]|吗|多少|为什么|热量高/.test(shown) && !/吃了|记一下|再加|改成/.test(shown)) {
-          pushBot(answerKnown(shown, route === "need-qwen"));
-          return;
-        }
+      if (train?.kind === "ask" && localFast) { pushBot(answerTrain(shown)); return; }
+      if (foodQuestion && train?.kind !== "log" && localFast) { pushBot(answerKnown(shown, route === "need-qwen")); return; }
+      if (train?.kind !== "ask" && localFast) {
         const pref = format ? { format } : undefined;
         const fb = fallbackTurn(pendingRef.current, shown, today, foods, pref);
-        if (fb) { applyTurn(fb); return; }
+        if (train?.kind === "need" && route !== "builtin") {
+          pushBot("可以说成「卧推120kg 4组×4次」「引体向上100个」或「楼梯机阻力10 50分钟」，这样才会记入训练。");
+          return;
+        }
+        if (fb && !(train?.kind === "need" && route === "builtin")) { applyTurn(fb); return; }
+        if (train?.kind === "log") {
+          applyTurn({ pending: [], reply: "", date: dateRef.current, intent: "record", lifts: train.lifts });
+          return;
+        }
         if (route !== "builtin") {
           if (route === "need-qwen") { blocked("连接千问账号后可用"); return; }
           if (route === "need-zhipu") { blocked("还没有可用的模型。请连接千问账号，或在 AI 服务里填写智谱 Key。"); return; }
@@ -202,12 +240,21 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
       const result = await chat({ messages: buildChatMessages(pendingRef.current, hist, shown), timeoutMs: 25000 });
       if (result.notice) setErr(result.notice);
       const pref = format ? { format } : undefined;
-      applyTurn(resolveTurn(pendingRef.current, shown, result.text, today, foods, pref));
+      const turn = resolveTurn(pendingRef.current, shown, result.text, today, foods, pref);
+      if (train?.kind === "ask") {
+        const reply = turn.reply || answerTrain(shown);
+        pushBot(/没有记入训练/.test(reply) ? reply : `${reply} 没有记入训练记录，也没有改饮食。`);
+        return;
+      }
+      if (foodQuestion && train?.kind !== "log") { pushBot(turn.reply || answerKnown(shown, false)); return; }
+      const lifts = turn.lifts?.length ? turn.lifts : train?.kind === "log" ? train.lifts : undefined;
+      applyTurn({ ...turn, lifts });
     } catch (e) {
       if (e instanceof AiNeedConnect) { blocked("连接千问账号后可用"); return; }
       const pref = format ? { format } : undefined;
       const fb = fallbackTurn(pendingRef.current, shown, today, foods, pref);
       if (fb) { applyTurn({ ...fb, reply: `模型暂时不可用，已改用内置食物表。${fb.reply}` }); return; }
+      if (train?.kind === "log") { applyTurn({ pending: [], reply: "", date: dateRef.current, intent: "record", lifts: train.lifts }); return; }
       const msg = e instanceof Error ? e.message : "出错了";
       setErr(msg);
       pushBot(msg);
@@ -364,41 +411,49 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
 
   const photoPick = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onPhoto(f); };
   const clearTalk = () => { setMessages([]); setFormat(""); saveTalk([], ""); };
-  const undoFood = () => {
-    if (!lastFood) return;
-    onUndoFood?.(lastFood.when, lastFood.ids);
-    lastFoodRef.current = null;
-    setLastFood(null);
+  const undoFoodMsg = (msgId: string) => {
+    const snap = messagesRef.current.find((m) => m.id === msgId)?.food;
+    if (!snap) return;
+    onUndoFood?.(snap.when, snap.ids);
+    if (lastFoodRef.current?.when === snap.when) lastFoodRef.current = null;
+    setMessages((ms) => ms.map((m) => m.id === msgId ? { ...m, food: undefined } : m));
     pushBot("已撤销刚添加的食物。");
   };
-  const undoTrain = () => {
-    if (!lastTrain) return;
-    onUndoTrain?.(lastTrain.when, lastTrain.ids);
-    setLastTrain(null);
+  const undoTrainMsg = (msgId: string) => {
+    const snap = messagesRef.current.find((m) => m.id === msgId)?.train;
+    if (!snap) return;
+    onUndoTrain?.(snap.when, snap.ids);
+    setMessages((ms) => ms.map((m) => m.id === msgId ? { ...m, train: undefined } : m));
     pushBot("已撤销刚记入的训练。");
   };
-  const editLastGrams = (id: string, grams: number) => {
-    if (!lastFood) return;
-    const items = lastFood.items.map((item) => item.id === id ? scalePending(item, grams) : item);
-    const ids = onReplace?.(lastFood.when, lastFood.ids, items) || lastFood.ids;
-    const saved = { ...lastFood, ids: Array.isArray(ids) ? ids : lastFood.ids, items };
-    lastFoodRef.current = saved;
-    setLastFood(saved);
+  const editFoodGrams = (msgId: string, id: string, grams: number) => {
+    const current = messagesRef.current.find((m) => m.id === msgId)?.food;
+    if (!current) return;
+    const items = current.items.map((item) => item.id === id ? scalePending(item, grams) : item);
+    const ids = onReplace?.(current.when, current.ids, items) || current.ids;
+    const food = { ...current, ids: Array.isArray(ids) ? ids : current.ids, items };
+    lastFoodRef.current = food;
+    setMessages((ms) => ms.map((m) => m.id === msgId && m.food ? { ...m, food } : m));
   };
   return (
     <div data-testid="ai-chat" className={panel ? "ct-ai-sheet" : undefined} style={panel ? undefined : { border: compact ? "none" : "1px solid #5c3c48", borderRadius: compact ? 0 : 16, padding: compact ? 0 : 12, display: "flex", flexDirection: "column", gap: 10, background: compact ? "transparent" : "#1c1218" }}>
       {panel && <header className="ct-ai-head">
-        <b>对话</b>
-        <button type="button" data-testid="ai-advanced" aria-expanded={linkOpen} onClick={() => setLinkOpen((v) => !v)}>{linkOpen ? "收起" : "高级"}</button>
-        <button type="button" onClick={clearTalk}>清空</button>
-        <button type="button" data-testid="ai-close" onClick={onClose}>关闭</button>
+        <div className="ct-ai-handle" aria-hidden="true" />
+        <div className="ct-ai-headrow">
+          <div className="ct-ai-brand"><span className="ct-ai-mark">{markSvg}</span><b>AI 教练</b><i className="ct-ai-dot on" data-testid="ai-qwen-status" /></div>
+          <div className="ct-ai-actions">
+            <button type="button" className="ct-ai-mini" aria-label="清空对话" onClick={clearTalk}>{trashSvg}</button>
+            <button type="button" className="ct-ai-mini" data-testid="ai-advanced" aria-label="高级设置" aria-expanded={linkOpen} onClick={() => setLinkOpen((v) => !v)}>{gearSvg}</button>
+            <button type="button" className="ct-ai-x" data-testid="ai-close" aria-label="关闭" onClick={onClose} style={{ width: 44, height: 44 }}>{xSvg}</button>
+          </div>
+        </div>
       </header>}
       {panel && linkOpen && <div data-testid="ai-qwen-panel" className="ct-ai-link"><QwenKeyBox /><QwenOauthPanel /></div>}
-      <div className={`${buryTools ? "ct-bury" : ""} ct-ai-tools`} style={{ display: "flex", flexWrap: panel ? "nowrap" : "wrap", gap: 8, overflowX: panel ? "auto" : undefined }}>
+      {!panel && <div className={`${buryTools ? "ct-bury" : ""} ct-ai-tools`} style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         <label style={lab}>拍照<input data-testid="photo-camera" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>
         <label style={{ ...lab, background: "#24161c" }}>从相册选<input data-testid="photo-album" type="file" accept="image/*" style={{ display: "none" }} onChange={photoPick} /></label>
         <button type="button" data-testid="scan-btn" onClick={() => scan ? stopCam() : startCam()} style={{ ...lab, background: "#24161c" }}>{scan ? "停止扫码" : "扫条码"}</button>
-      </div>
+      </div>}
       {!slim && <div data-testid="portion-bar" className="ct-sc" aria-label="份量快捷">
         {SHORTCUTS.map((s) => <button type="button" key={s.id} data-testid={`sc-${s.id}`} onClick={() => { const hit = hitFromShortcut(s.id); if (!hit) return; setPending((ps) => addLocalHit(ps, { ...hit, meal })); }}>{s.label}</button>)}
       </div>}
@@ -409,8 +464,22 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
       {!compact && !slim && <div style={{ color: "#fff", fontWeight: 700 }}>对话记录 · 多种食物</div>}
       {!compact && !slim && <div style={{ color: "#8e8e93", fontSize: 13, lineHeight: 1.5 }}>先聊天整理，数字是估算。点「确认添加」才会写入 {date}{date === today ? "（今天）" : ""}，而且只写一次。问营养问题不会记成食物。</div>}
       {!compact && <div ref={box} className="ct-chat" role="log" aria-live="polite">
-        {messages.length === 0 && <div className="ct-bub bot">可以说「早餐吃了米饭200克、两个鸡蛋」，接着「米饭改成150克」或「再加两个鸡蛋」。也可以问「鸡胸肉热量高吗」。</div>}
-        {messages.map((m) => <div key={m.id} className={`ct-bub ${m.role === "user" ? "user" : "bot"}`}>{m.text}</div>)}
+        {messages.length === 0 && <div className="ct-bub bot">说吃了什么或练了什么，我会自动识别并记下。问饮食或训练问题只回答，不会误记。</div>}
+        {messages.length === 0 && <div className="ct-ai-chips">{SAMPLES.map((sample) => <button type="button" key={sample} data-testid="ai-sample" onClick={() => sendText(sample)}>{sample}</button>)}</div>}
+        {messages.map((m) => <div key={m.id} className="ct-ai-msg">
+          <div className={`ct-bub ${m.role === "user" ? "user" : "bot"}`}>{m.text}</div>
+          {m.food && <article className="ct-logcard food" data-testid="ai-food-card">
+            <header><span className="ct-logbadge">🍽</span><b>已记入食物</b><button type="button" data-testid="ai-undo-food" onClick={() => undoFoodMsg(m.id)}>撤销</button></header>
+            {m.food.items.map((p) => <div key={p.id} className="ct-logline">
+              <div className="ct-logmain"><strong>{p.name}</strong><em>{`${Math.round(p.kcal)} kcal · 蛋白 ${trimNum(p.protein)} · 碳 ${trimNum(p.carbs)} · 脂 ${trimNum(p.fat)}`}</em></div>
+              <label className="ct-loggram"><input aria-label={`${p.name} 已添加克数`} inputMode="decimal" defaultValue={String(Math.round(p.grams * 10) / 10)} onBlur={(e: ChangeEvent<HTMLInputElement>) => { const v = parseFloat(e.target.value); if (!(v >= 0) || v === p.grams) return; editFoodGrams(m.id, p.id, v); }} /><span>g</span></label>
+            </div>)}
+          </article>}
+          {m.train && <article className="ct-logcard train" data-testid="ai-train-card">
+            <header><span className="ct-logbadge">🏋️</span><b>已记入训练</b><button type="button" data-testid="ai-undo-train" onClick={() => undoTrainMsg(m.id)}>撤销</button></header>
+            {m.train.lifts.map((lift, index) => <div key={`${lift.name}-${index}`} className="ct-logline"><div className="ct-logmain"><strong>{lift.name}</strong><em>{trainStat(lift)}</em></div></div>)}
+          </article>}
+        </div>)}
         {busy && <div className="ct-bub bot" role="status">正在估算…</div>}
       </div>}
       {err && <div data-testid="ai-error" role="alert" style={{ color: "#ffb020", fontSize: 14 }}>{err}{needQwen && onNeedQwen ? <button type="button" onClick={onNeedQwen} style={{ marginLeft: 8, minHeight: 36, padding: "0 10px", borderRadius: 10, border: "1px solid #e3b34c", background: "transparent", color: "#e3b34c" }}>去连接千问账号</button> : null}</div>}
@@ -450,20 +519,23 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
           </div>
         </div>
       )}
-      {direct && lastFood && <div data-testid="ai-last-food" className="ct-pend">
-        <div style={{ color: "#fff", fontWeight: 700 }}>{`刚记入 ${lastFood.when}`}</div>
-        {lastFood.items.map((p) => <label key={`${p.id}-${p.grams}`} className="ct-ai-edit"><span>{p.name}</span><input aria-label={`${p.name} 已添加克数`} inputMode="decimal" defaultValue={String(Math.round(p.grams * 10) / 10)} onBlur={(e: ChangeEvent<HTMLInputElement>) => { const v = parseFloat(e.target.value); if (!(v >= 0) || v === p.grams) return; editLastGrams(p.id, v); }} /><span>克</span></label>)}
-        <button type="button" data-testid="ai-undo-food" onClick={undoFood}>撤销这餐</button>
-      </div>}
-      {direct && lastTrain && <div data-testid="ai-last-train" className="ct-pend"><span>{lastTrain.text}</span><button type="button" data-testid="ai-undo-train" onClick={undoTrain}>撤销训练</button></div>}
-      {!compact && <div className="ct-meals ct-ai-compose" role="group" aria-label="对话餐次">
+      {!compact && !panel && <div className="ct-meals ct-ai-compose" role="group" aria-label="对话餐次">
         {MEALS.map((m) => <button type="button" key={m} className={m === meal ? "on" : ""} aria-pressed={m === meal} onClick={() => setMeal(m)} style={m === meal ? { background: MEAL_C[m], borderColor: MEAL_C[m], color: "#1a1008" } : undefined}>{m}</button>)}
       </div>}
-      {!compact && <textarea className="ct-ai-input" data-testid="ai-txt" value={txt} placeholder="例如：午餐一碗饭、两个鸡蛋、一掌鸡胸。米饭改成150克。或：九牛巴氏鲜奶200毫升" rows={2} onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setTxt(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(txt); } }} style={{ minHeight: 64, padding: 10, borderRadius: 12, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 }} />}
-      {!compact && <div className="ct-ai-sendrow" style={{ display: "flex", flexWrap: "nowrap", gap: 8 }}>
+      {!compact && panel && <div className="ct-ai-capsule">
+        <textarea className="ct-ai-input" data-testid="ai-txt" value={txt} placeholder="说吃了什么或练了什么，自动识别记录" rows={1} onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setTxt(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(txt); } }} />
+        <div className="ct-ai-capside">
+          <label className="ct-ai-ico" aria-label="拍照">{camSvg}<input data-testid="photo-camera" type="file" accept="image/*" capture="environment" onChange={photoPick} /></label>
+          <label className="ct-ai-ico" aria-label="相册">{albumSvg}<input data-testid="photo-album" type="file" accept="image/*" onChange={photoPick} /></label>
+          <button type="button" className="ct-ai-ico" data-testid="scan-btn" aria-label={scan ? "停止扫码" : "扫条码"} onClick={() => scan ? stopCam() : startCam()}>{scanSvg}</button>
+          <button type="button" className="ct-ai-go" data-testid="ai-send" aria-label="发送" disabled={busy} onClick={() => sendText(txt)}>{sendSvg}</button>
+        </div>
+      </div>}
+      {!compact && !panel && <textarea className="ct-ai-input" data-testid="ai-txt" value={txt} placeholder="说吃了什么或练了什么，自动识别记录" rows={2} onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setTxt(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(txt); } }} style={{ minHeight: 64, padding: 10, borderRadius: 12, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 }} />}
+      {!compact && !panel && <div className="ct-ai-sendrow" style={{ display: "flex", flexWrap: "nowrap", gap: 8 }}>
         <button type="button" data-testid="ai-send" disabled={busy} onClick={() => sendText(txt)} style={{ minHeight: 44, padding: "0 16px", borderRadius: 12, border: "none", background: "#e3b34c", color: "#1a1008", fontWeight: 700, fontSize: 16, whiteSpace: "nowrap", opacity: busy ? 0.6 : 1 }}>发送</button>
-        {!panel && <label style={lab}>拍照识标签<input data-testid="photo-input" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>}
-        {!panel && <label style={{ ...lab, background: "#24161c" }}>相册条码<input data-testid="barcode-file" type="file" accept="image/*" style={{ display: "none" }} onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; readBarcodeFile(f).then((c) => { if (c) { setCode(c.replace(/\D/g, "")); lookup(c); } else setErr("这张图里没有认出条码。可以改拍营养成分表，或手动输入。"); }); }} /></label>}
+        <label style={lab}>拍照识标签<input data-testid="photo-input" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>
+        <label style={{ ...lab, background: "#24161c" }}>相册条码<input data-testid="barcode-file" type="file" accept="image/*" style={{ display: "none" }} onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; readBarcodeFile(f).then((c) => { if (c) { setCode(c.replace(/\D/g, "")); lookup(c); } else setErr("这张图里没有认出条码。可以改拍营养成分表，或手动输入。"); }); }} /></label>
       </div>}
       {scan && <video ref={vid} playsInline muted style={{ width: "100%", maxHeight: 240, borderRadius: 10, background: "#000" }} />}
       {!compact && !panel && <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end" }}>

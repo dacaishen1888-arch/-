@@ -9,6 +9,12 @@ interface __BaseEnv_Env {
 	ADMIN_EMAILS: string;
 	/** 服务端免费智谱 Key。只放 Worker Secret，不要写进仓库或下发给前端。 */
 	ZHIPU_API_KEY?: string;
+	/**
+	 * 可选的 Cloudflare Workers AI 绑定，名字是 AI。
+	 * 纯文本在智谱免费模型都失败、或没配 ZHIPU_API_KEY 时兜底。
+	 * 上线时由 Cloudflare 绑定；不要改 wrangler.toml 里的 database_id。
+	 */
+	AI?: { run: (model: string, input: Record<string, unknown>) => Promise<unknown> };
 }
 declare namespace Cloudflare {
 	interface GlobalProps {

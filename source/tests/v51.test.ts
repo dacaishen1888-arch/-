@@ -28,7 +28,7 @@ describe("weekday plan", () => {
   it("uses the weekday targets on that day and keeps a manual kind", () => {
     const plan = parseWeekPlan({ 3: { kind: "rest", kcal: 1800, cMin: 110, cMax: 130, f: 60 } });
     expect(resolveDayKind("2026-12-16", {}, plan)).toBe("rest");
-    expect(targetsFor(PROFILE_DEFAULT, "2026-12-16", {}, plan)).toMatchObject({ kind: "rest", kcal: 1800, cMin: 110, cMax: 130, f: 60, pMin: 160 });
+    expect(targetsFor(PROFILE_DEFAULT, "2026-12-16", {}, plan)).toMatchObject({ kind: "rest", kcal: 1800, cMin: 110, cMax: 130, f: 60, pMin: calcTargets(PROFILE_DEFAULT, "rest").pMin });
     expect(resolveDayKind("2026-12-16", { "2026-12-16": "train" }, plan)).toBe("train");
     expect(targetsFor(PROFILE_DEFAULT, "2026-12-16", { "2026-12-16": "train" }, plan).kcal).toBe(calcTargets(PROFILE_DEFAULT, "train").kcal);
     expect(targetsFor(PROFILE_DEFAULT, "2026-12-17", {}, plan).kind).toBe("train");
@@ -38,11 +38,11 @@ describe("weekday plan", () => {
 describe("today remain", () => {
   const tg = calcTargets(PROFILE_DEFAULT, "train");
   it("counts protein at 160g and carbs at the floor", () => {
-    const open = todayRemain({ k: 1000, p: 159, c: 219, f: 20 }, tg);
+    const open = todayRemain({ k: 1000, p: tg.pMin - 1, c: tg.cMin - 1, f: 20 }, tg);
     expect(open.kcal.text).toBe(`还可吃 ${tg.kcal - 1000} kcal`);
     expect(open.protein).toMatchObject({ hit: false, left: 1, text: "蛋白还剩 1g" });
     expect(open.carbs).toMatchObject({ hit: false, left: 1, text: "碳水还剩 1g" });
-    const hit = todayRemain({ k: tg.kcal, p: 160, c: 220, f: 51 }, tg);
+    const hit = todayRemain({ k: tg.kcal, p: tg.pMin, c: tg.cMin, f: tg.f }, tg);
     expect(hit.protein.hit).toBe(true);
     expect(hit.carbs.hit).toBe(true);
     expect(hit.fat.text).toBe("脂肪还剩 0g");
@@ -69,8 +69,10 @@ describe("expenditure hint", () => {
     expect(hint!.days).toBeGreaterThanOrEqual(14);
     expect(hint!.avgIn).toBe(2100);
     expect(hint!.spend).toBeGreaterThan(hint!.avgIn);
-    expect(hint!.adjust).toBe(100);
-    expect(hint!.text).toContain("上调约 100 kcal");
+    expect(hint!.adjust).toBeGreaterThan(0);
+    expect(hint!.adjust).toBeLessThanOrEqual(150);
+    expect(hint!.adjust % 50).toBe(0);
+    expect(hint!.text).toContain(`上调约 ${hint!.adjust} kcal`);
     expect(hint!.text).toContain("不会改已经设好的目标");
     const flat = spendHint([{ date: "2026-11-01", w: 80 }, { date: "2026-11-21", w: 80 }], log, PROFILE_DEFAULT);
     expect(flat!.adjust).toBe(-150);

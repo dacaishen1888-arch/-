@@ -1331,6 +1331,27 @@ export default function App() {
   const setRtOpen = (v: boolean) => { setRtOpen0(v); try { sessionStorage.setItem("ct_rt_open", v ? "1" : "0"); } catch (e) { /* ignore */ } };
   const [aiFloat, setAiFloat] = useState<boolean>(() => { try { return localStorage.getItem("fl_ai_float") !== "0"; } catch { return true; } });
   const [aiOpen, setAiOpen] = useState(false);
+  useEffect(() => {
+    if (!aiOpen) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setAiOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [aiOpen]);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const apply = () => {
+      const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      document.documentElement.style.setProperty("--ct-kb", `${Math.round(kb)}px`);
+    };
+    apply();
+    vv.addEventListener("resize", apply);
+    vv.addEventListener("scroll", apply);
+    return () => {
+      vv.removeEventListener("resize", apply);
+      vv.removeEventListener("scroll", apply);
+    };
+  }, []);
   const [recentOpen, setRecentOpen] = useState<boolean>(true);
   const [mineOpen, setMineOpen] = useState<boolean>(false);
   const [myFoods, setMyFoods] = useState<Food[]>(() => load<Food[]>("fl_myfoods", []));
@@ -2272,7 +2293,7 @@ export default function App() {
       </Section>}
       {tab === "mine" && <Section heading="AI 服务">
         <Toggle label="AI 浮窗" value={aiFloat} onChange={(v: boolean) => { setAiFloat(v); if (!v) setAiOpen(false); try { localStorage.setItem("fl_ai_float", v ? "1" : "0"); } catch { /* ignore */ } }} />
-        <Text>默认开着。每个页面右下角有 AI 按钮，点开就能对话记食物和训练。关掉只隐藏按钮。</Text>
+        <Text>默认开着。每个页面右下角有教练按钮，点开就能说吃了什么或练了什么。关掉只隐藏按钮。</Text>
         <AiService flash={flash} />
       </Section>}
 
@@ -2297,6 +2318,7 @@ export default function App() {
           <Select label="训练日活动系数（用来估算缺口）" options={[{ value: "1.45", label: "1.45 久坐办公+训练" }, { value: "1.6", label: "1.6 训练+日常6-8k步" }, { value: "1.75", label: "1.75 训练+体力活/1万步+" }]} value={profile.act} onChange={setP("act")} />
         </Grid>
         <Text>{`周一到周五训练日高碳，周六有氧日中碳，周日休息日低碳。周平均每日缺口约 ${weeklyDeficit(profile)} kcal。某一天可以在今日页改类型，不会改掉下面已经填过的数字。`}</Text>
+        <p className="ct-note" data-testid="lbm-note">{tgT.lean ? `按瘦体重（${tgT.lbm} kg）碳循环计算（国标安全版）：蛋白 1.9–2.2 g/kg 且 ≤2.0 g/kg 总体重，碳水 ≥120g。` : "填体脂率后可按瘦体重精准计算。当前按总体重估算，蛋白不超过 2.0 g/kg，碳水每天至少 120g。"}</p>
         <Table columns={["", "热量", "蛋白", "碳水", "脂肪"]} rows={[
           ["训练日·高碳", `${tgT.kcal}`, `${proteinBand(tgT.pMin, tgT.pMax)}g`, `${proteinBand(tgT.cMin, tgT.cMax)}g`, `${tgT.f}g`],
           ["有氧日·中碳", `${tgC.kcal}`, `${proteinBand(tgC.pMin, tgC.pMax)}g`, `${proteinBand(tgC.cMin, tgC.cMax)}g`, `${tgC.f}g`],
@@ -2374,8 +2396,8 @@ export default function App() {
       {mineUndo ? <div key={mineUndo.n} className="ct-atoast" role="status" aria-live="polite" data-testid="mine-undo"><span>{`已删除 ${mineUndo.food.n}`}</span><button type="button" onClick={undoMyFood}>撤销</button></div> : trash ? <div key={trash.n} className="ct-atoast" role="status" aria-live="polite" data-testid="undo-toast"><span>{`已删除 ${trash.e.name}`}</span><button type="button" onClick={() => { const back = trash.e; setTrash(null); undoKind.current = ""; window.clearTimeout(undoTim.current); restoreLogEntries(date, [back]); setLog((L: Record<string, Entry[]>) => ({ ...L, [date]: [...(L[date] || []), back] })); }}>撤销</button></div> : aT ? <div key={aT.n} className="ct-atoast" role="status" aria-live="polite" data-testid="undo-toast"><span>{aT.t}</span><button type="button" onClick={undoAT}>撤销</button></div> : null}
       {msg && !aT && !mineUndo && !trash && <div style={{ position: "fixed", left: "50%", transform: "translateX(-50%)", bottom: "calc(120px + env(safe-area-inset-bottom) * 0.5)", zIndex: 60, background: "#1f1f1f", color: "#fff", border: "1px solid #34373c", padding: "10px 16px", borderRadius: 12, fontSize: 15 }}>{msg}</div>}
       {shot && <div className="ct-shot" data-share-hide="1" role="dialog" aria-label="长图预览"><img src={shot.url} alt="页面长图" /><p>长按图片可以保存到相册</p><div><a href={shot.url} download={shot.name}>下载</a><button type="button" onClick={() => { URL.revokeObjectURL(shot.url); setShot(null); }}>关闭</button></div></div>}
-      {aiFloat && !aiOpen && createPortal(<button type="button" className="ct-ai-fab" data-testid="ai-fab" aria-label="打开 AI 对话" onClick={() => setAiOpen(true)}>AI</button>, document.body)}
-      {aiOpen && createPortal(<button type="button" className="ct-ai-mask" aria-label="收起 AI 对话" onClick={() => setAiOpen(false)} />, document.body)}
+      {aiFloat && createPortal(<button type="button" className={`ct-ai-fab${aiOpen ? " is-open" : ""}`} data-testid="ai-fab" aria-label={aiOpen ? "关闭 AI 对话" : "打开 AI 对话"} onClick={() => setAiOpen((open) => !open)}>{aiOpen ? <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" stroke="#f6e7c1" strokeWidth="2.2" strokeLinecap="round" /></svg> : <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="ctFabSpark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#fff6ea" /><stop offset="0.48" stopColor="#e3b34c" /><stop offset="1" stopColor="#d4376c" /></linearGradient></defs><circle cx="16" cy="16" r="11" fill="none" stroke="url(#ctFabSpark)" strokeWidth="1.5" /><path fill="url(#ctFabSpark)" d="M16 5.2l1.7 6.5 6.6 1.6-6.6 1.7L16 22.4l-1.7-7.4-6.6-1.7 6.6-1.6z" /><circle cx="16" cy="13.3" r="1.3" fill="#fffaf2" /></svg>}</button>, document.body)}
+      {aiOpen && createPortal(<button type="button" className="ct-ai-mask" data-testid="ai-mask" aria-label="关闭 AI 对话" onClick={() => setAiOpen(false)} />, document.body)}
       {createPortal(<div className={aiOpen ? "ct-ai-panel" : "ct-ai-park"} data-testid="ai-panel" data-open={aiOpen ? "1" : "0"} aria-hidden={aiOpen ? undefined : true}><div className="ct-ai-frame"><AiChat panel direct slim foods={FOODS} date={date} meal={meal} today={today} setDate={setDate} setMeal={pickMeal} flash={flash} onClose={() => setAiOpen(false)} onNeedQwen={() => { setAiOpen(true); }} onRemember={(fs: Food[]) => rememberFoods(fs)} onCommit={(items, when) => { const es = entriesFromPending(items, meal).map((e) => ({ ...e, id: 0 })); rememberFoods(items.map(pendingToFood)); return cloneTo(es, when, false); }} onReplace={replaceFood} onUndoFood={undoFoodIds} onTrain={addLifts} onUndoTrain={undoLifts} /></div></div>, document.body)}
       {createPortal(<nav className="ct-tabbar">
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 56px 1fr 1fr", gap: 2, width: "100%", alignItems: "center" }}>
@@ -2715,29 +2737,57 @@ details summary::-webkit-details-marker{display:none}
 .ct-hit>button{touch-action:manipulation}
 .ct-hit>button:not(.ct-ic){align-self:stretch;width:100%}
 .ct-hit>button:active{transform:none}
-.ct-ai-fab{position:fixed;right:14px;bottom:calc(env(safe-area-inset-bottom) + 86px);z-index:56;width:52px;height:52px;border-radius:26px;border:1px solid rgba(227,179,76,.5);background:linear-gradient(160deg,#3a2430,#1a1016);color:#f6e7c1;font-size:15px;font-weight:800;letter-spacing:.04em;box-shadow:0 8px 22px rgba(0,0,0,.45);cursor:pointer;touch-action:manipulation;white-space:nowrap}
-.ct-ai-mask{position:fixed;left:0;right:0;top:0;bottom:calc(env(safe-area-inset-bottom) + 76px);z-index:62;border:none;background:rgba(0,0,0,.45);padding:0}
-.ct-ai-panel{position:fixed;left:10px;right:10px;top:calc(env(safe-area-inset-top) + 8px);bottom:calc(env(safe-area-inset-bottom) + 86px);z-index:64;display:flex;background:#1c1218;border:1px solid rgba(227,179,76,.32);border-radius:20px;overflow:hidden;box-shadow:0 16px 40px rgba(0,0,0,.5)}
+.ct-ai-fab{position:fixed;right:16px;bottom:calc(env(safe-area-inset-bottom) + 80px);z-index:72;width:54px;height:54px;padding:0;border-radius:27px;border:1.5px solid transparent;background:linear-gradient(#181417,#181417) padding-box,linear-gradient(140deg,#d4376c,#e3b34c) border-box;box-shadow:0 12px 28px rgba(0,0,0,.5),0 0 0 1px rgba(227,179,76,.16),inset 0 1px 0 rgba(255,255,255,.18);display:flex;align-items:center;justify-content:center;cursor:pointer;touch-action:manipulation;white-space:nowrap;transition:transform .18s cubic-bezier(.2,.8,.2,1)}
+.ct-ai-fab:active{transform:scale(.92)}
+.ct-ai-fab svg{display:block;pointer-events:none}
+.ct-ai-mask{position:fixed;left:0;right:0;top:0;bottom:calc(env(safe-area-inset-bottom) + 72px);z-index:62;border:none;background:rgba(8,4,8,.55);padding:0}
+.ct-ai-panel{position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 52px);bottom:calc(env(safe-area-inset-bottom) + 146px + var(--ct-kb, 0px));z-index:64;display:flex;background:rgba(19,17,21,.92);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.08);border-radius:24px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.55),inset 0 1px 0 rgba(227,179,76,.32)}
+.ct-ai-panel::before{content:"";position:absolute;left:20px;right:20px;top:0;height:2px;z-index:2;background:linear-gradient(90deg,transparent,#d4376c,#e3b34c,transparent);pointer-events:none}
 .ct-ai-park{position:fixed;left:0;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none}
 .ct-ai-frame{flex:1;min-height:0;min-width:0;display:flex}
-.ct-ai-sheet{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;gap:8px;padding:10px 12px 12px;box-sizing:border-box;background:#1c1218}
-.ct-ai-head{order:0;flex:none;display:flex;align-items:center;gap:6px;min-width:0}
-.ct-ai-head b{flex:none;color:#fff;font-size:16px;white-space:nowrap}
-.ct-ai-head [data-testid=ai-qwen-status]{flex:none;font-size:12px;color:#cbb6c0;white-space:nowrap}
-.ct-ai-head [data-testid=ai-qwen-status].on{color:#e3b34c}
-.ct-ai-head button{flex:none;min-height:32px;padding:0 8px;border-radius:10px;border:1px solid rgba(227,179,76,.28);background:#24161c;color:#f6e7c1;font-size:13px;font-weight:700;white-space:nowrap;touch-action:manipulation}
-.ct-ai-link{order:1;flex:none;max-height:46%;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:8px;border-radius:14px;background:#140c10;border:1px solid rgba(227,179,76,.2)}
-.ct-ai-sheet .ct-chat{order:2;flex:1 1 auto;min-height:0;max-height:none}
-.ct-ai-sheet .ct-pend,.ct-ai-sheet [data-testid=ai-error]{order:3;flex:none}
-.ct-ai-sheet .ct-ai-compose,.ct-ai-sheet .ct-ai-input,.ct-ai-sheet .ct-ai-sendrow{order:4;flex:none}
-.ct-ai-sheet .ct-ai-sendrow label{display:none}
-.ct-ai-sheet .ct-ai-tools{order:5;flex:none;flex-wrap:nowrap;overflow-x:auto}
-.ct-ai-sheet .ct-ai-tools button,.ct-ai-sheet .ct-ai-tools label{white-space:nowrap;flex:none}
-.ct-ai-input{width:100%;box-sizing:border-box;resize:none;white-space:pre-wrap}
-.ct-ai-edit{display:flex;align-items:center;gap:8px;color:#fff;min-width:0}
-.ct-ai-edit span:first-child{flex:1 1 auto;min-width:0;white-space:normal}
-.ct-ai-edit input{width:72px;min-height:40px;border-radius:10px;border:1px solid #5c3c48;background:#140c10;color:#fff;font-size:16px}
-.ct-ai-sheet [data-testid=ai-undo-food],.ct-ai-sheet [data-testid=ai-undo-train]{min-height:36px;padding:0 12px;border-radius:10px;border:1px solid rgba(227,179,76,.35);background:transparent;color:#e3b34c;font-weight:700;white-space:nowrap}
+.ct-ai-sheet{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;gap:8px;padding:6px 12px 10px;box-sizing:border-box;background:transparent;writing-mode:horizontal-tb}
+.ct-ai-head{position:sticky;top:0;z-index:3;flex:none;display:flex;flex-direction:column;gap:6px;padding:2px 0 4px;background:linear-gradient(180deg,rgba(19,17,21,.98),rgba(19,17,21,.88))}
+.ct-ai-handle{width:36px;height:4px;border-radius:4px;margin:2px auto 0;background:rgba(255,255,255,.28)}
+.ct-ai-headrow{display:flex;align-items:center;gap:8px;min-width:0}
+.ct-ai-brand{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+.ct-ai-mark{flex:none;width:28px;height:28px;border-radius:14px;display:inline-flex;align-items:center;justify-content:center;background:rgba(255,255,255,.04);border:1px solid rgba(227,179,76,.28)}
+.ct-ai-brand b{flex:none;color:#fff;font-size:16px;font-weight:700;letter-spacing:.02em;white-space:nowrap}
+.ct-ai-dot{width:7px;height:7px;border-radius:50%;background:#6b5a62;flex:none;display:block}
+.ct-ai-dot.on{background:#e3b34c;box-shadow:0 0 8px rgba(227,179,76,.85)}
+.ct-ai-actions{display:flex;align-items:center;gap:6px;flex:none}
+.ct-ai-mini,.ct-ai-x,.ct-ai-ico,.ct-ai-go{touch-action:manipulation;display:inline-flex;align-items:center;justify-content:center;padding:0;cursor:pointer}
+.ct-ai-mini{width:36px;height:36px;border-radius:18px;border:none;background:rgba(255,255,255,.06);color:#f6e7c1}
+.ct-ai-x{width:44px;height:44px;min-width:44px;min-height:44px;border-radius:22px;border:none;background:linear-gradient(160deg,#d4376c,#e3b34c);color:#1a1008;box-shadow:0 6px 16px rgba(212,55,108,.35)}
+.ct-ai-link{flex:none;max-height:42%;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:8px;border-radius:14px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)}
+.ct-ai-sheet .ct-chat{flex:1 1 auto;min-height:0;max-height:none;overflow:auto;writing-mode:horizontal-tb}
+.ct-ai-sheet .ct-bub{writing-mode:horizontal-tb}
+.ct-ai-sheet .ct-bub.user{background:linear-gradient(135deg,rgba(212,55,108,.88),rgba(227,179,76,.72));color:#fff;border:none;box-shadow:0 8px 18px rgba(212,55,108,.18)}
+.ct-ai-sheet .ct-bub.bot{background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.08);color:#f7f1ea}
+.ct-ai-msg{display:flex;flex-direction:column;gap:6px;min-width:0;max-width:100%}
+.ct-ai-chips{display:flex;gap:8px;overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px}
+.ct-ai-chips button{flex:none;height:32px;padding:0 12px;border-radius:999px;border:1px solid rgba(227,179,76,.35);background:rgba(255,255,255,.04);color:#f6e7c1;font-size:13px;white-space:nowrap}
+.ct-logcard{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:16px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);box-sizing:border-box;max-width:100%}
+.ct-logcard.food{box-shadow:inset 3px 0 0 #e3b34c}
+.ct-logcard.train{box-shadow:inset 3px 0 0 #6fbfa0}
+.ct-logcard header{display:flex;align-items:center;gap:6px;min-width:0}
+.ct-logbadge{flex:none;font-size:14px}
+.ct-logcard header b{flex:1;min-width:0;color:#f6e7c1;font-size:13px;font-weight:700;white-space:nowrap}
+.ct-logcard header button{flex:none;min-height:32px;padding:0 10px;border-radius:999px;border:none;background:rgba(227,179,76,.12);color:#e3b34c;font-size:13px;font-weight:700;white-space:nowrap}
+.ct-logline{display:flex;align-items:center;gap:8px;min-width:0}
+.ct-logmain{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ct-logmain strong{color:#fff;font-size:14px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ct-logmain em{font-style:normal;color:#cbb6c0;font-size:12px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ct-loggram{flex:none;display:flex;align-items:center;gap:4px;color:#cbb6c0;font-size:12px}
+.ct-loggram input{width:64px;height:36px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.28);color:#fff;font-size:16px;padding:0 8px;box-sizing:border-box}
+.ct-ai-capsule{flex:none;display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:8px 8px 8px 12px;border-radius:22px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);box-sizing:border-box;overflow:hidden}
+.ct-ai-capside{display:flex;align-items:center;gap:2px;min-width:0}
+.ct-ai-ico{position:relative;width:36px;height:36px;border-radius:18px;border:none;background:transparent;color:#f6e7c1;flex:none}
+.ct-ai-ico input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.ct-ai-capsule .ct-ai-input{width:100%;min-height:28px;max-height:84px;margin:0;padding:2px 0;border:none;background:transparent;color:#fff;font-size:16px;line-height:1.4;overflow:auto}
+.ct-ai-go{width:40px;height:40px;margin-left:auto;border-radius:20px;border:none;background:linear-gradient(135deg,#d4376c,#e3b34c);flex:none;box-shadow:0 6px 14px rgba(212,55,108,.28)}
+.ct-ai-go:disabled{opacity:.6}
+.ct-ai-sheet .ct-pend,.ct-ai-sheet [data-testid=ai-error]{flex:none}
+.ct-ai-input{width:100%;box-sizing:border-box;resize:none;white-space:pre-wrap;writing-mode:horizontal-tb}
 `;
 
 type CalloutRow = { label: string; value: string; pct: string; tone: string; color: string; deep: string; track: string; frac: number; side: "l" | "r"; slot: "t" | "b" };

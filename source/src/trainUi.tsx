@@ -79,7 +79,7 @@ export function TrainPanel({ date, plan, lifts, setLifts, body, onMeasure, flash
       </div>
       {today.map((lift) => <div key={lift.id} className="ct-day" data-testid={`lift-${lift.id}`}>
         <div className="ct-day-top"><b>{lift.name}</b><button type="button" aria-label={`删除 ${lift.name}`} onClick={() => remove(lift.id)}>删除</button></div>
-        <p className="ct-note">{`${lift.kg} kg × ${lift.reps} 次 × ${lift.sets} 组 · 估算 1RM ${epleySeries({ [date]: [lift] }, lift.name)[0]?.value || 0}`}</p>
+        <p className="ct-note">{lift.part === "cardio" ? `${lift.kg > 0 ? `阻力 ${lift.kg} · ` : ""}${lift.reps} 分钟` : `${lift.kg} kg × ${lift.reps} 次 × ${lift.sets} 组 · 估算 1RM ${epleySeries({ [date]: [lift] }, lift.name)[0]?.value || 0}`}</p>
       </div>)}
     </section>
     <section className="ct-card">

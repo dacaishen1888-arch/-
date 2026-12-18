@@ -219,36 +219,69 @@ function activityMult(kind: DayKind, base: number): number {
   return Math.max(1.2, base - 0.3);
 }
 
-function fieldSet(v: string | undefined): boolean {
-  return v != null && String(v).trim() !== "";
+function fatFloor(grams: number): number {
+  return Math.max(35, grams);
 }
 
+function bound(loRaw: string | undefined, hiRaw: string | undefined, lo: number, hi: number): [number, number] {
+  const set = (v: string | undefined) => v != null && String(v).trim() !== "";
+  let min = opt(loRaw, lo);
+  let max = opt(hiRaw, hi);
+  if (max < min) {
+    if (set(loRaw) && set(hiRaw)) { const swap = min; min = max; max = swap; }
+    else if (set(loRaw)) max = min;
+    else min = max;
+  }
+  return [min, max];
+}
+
+const CARB_EAR = 120;
+
+function carbBand(minRaw: number, maxRaw: number, gap: number): { min: number; max: number; ref: number } {
+  const min = Math.max(CARB_EAR, minRaw);
+  const max = Math.max(min + gap, maxRaw);
+  return { min, max, ref: r0((min + max) / 2) };
+}
+
+/** 国标安全版默认宏量。有体脂率时按瘦体重，没有时退回总体重。手动填过的数字仍优先。 */
 export function calcTargets(pr: Profile, trainOrKind: boolean | DayKind = true) {
   const kind = asDayKind(trainOrKind);
   const w = parseFloat(pr.w) || 80.1;
+  const bf = parseFloat(pr.bf);
   const { bmr, source, lbm } = bmrOf(pr);
-  const base = parseFloat(pr.act) || 1.55;
-  const mult = activityMult(kind, base);
-  let pMin = opt(pr.pLo, 160);
-  let pMax = opt(pr.pHi, 175);
-  if (pMax < pMin) { const swap = pMin; pMin = pMax; pMax = swap; }
-  const pRef = 174;
-  const c0 = r0(w * (kind === "train" ? 3 : kind === "cardio" ? 2 : 1.5));
-  const f0 = r0(w * (kind === "train" ? 0.637 : 0.762));
+  const lean = bf > 3 && bf < 60;
+  const act = activityMult(kind, parseFloat(pr.act) || 1.55);
+  const protein = lean
+    ? { min: r0(lbm * 1.9), max: Math.min(r0(lbm * 2.2), r0(w * 2)), ref: 0 }
+    : { min: r0(w * 1.5), max: r0(w * 1.8), ref: r0(w * 1.65) };
+  if (lean) protein.ref = r0((protein.min + protein.max) / 2);
+  const carbs = lean
+    ? (kind === "train"
+      ? carbBand(r0(lbm * 3.5), r0(lbm * 3.8), 15)
+      : kind === "cardio"
+        ? carbBand(r0(lbm * 2.4), r0(lbm * 2.7), 15)
+        : carbBand(r0(lbm * 1.9), r0(lbm * 2.1), 12))
+    : (kind === "train"
+      ? carbBand(r0(w * 2.8), r0(w * 3.1), 0)
+      : kind === "cardio"
+        ? carbBand(r0(w * 1.9), r0(w * 2.2), 0)
+        : carbBand(r0(w * 1.5), r0(w * 1.7), 12));
+  const fatRate = lean
+    ? (kind === "cardio" ? 0.82 : 0.78)
+    : (kind === "cardio" ? 0.68 : 0.64);
+  const [pMin, pMax] = bound(pr.pLo, pr.pHi, protein.min, protein.max);
+  const filled = (v: string | undefined) => v != null && String(v).trim() !== "";
+  const pRef = filled(pr.pLo) || filled(pr.pHi) ? r0((pMin + pMax) / 2) : protein.ref;
   const cLo = kind === "train" ? pr.tcLo : kind === "cardio" ? pr.mcLo : pr.rcLo;
   const cHi = kind === "train" ? pr.tcHi : kind === "cardio" ? pr.mcHi : pr.rcHi;
   const cPick = kind === "train" ? pr.tc : kind === "cardio" ? pr.mc : pr.rc;
   const fPick = kind === "train" ? pr.tf : kind === "cardio" ? pr.mf : pr.rf;
   const kPick = kind === "train" ? pr.tk : kind === "cardio" ? pr.mk : pr.rk;
-  let cMin = opt(cLo, kind === "train" ? 220 : kind === "cardio" ? 140 : 100);
-  let cMax = opt(cHi, kind === "train" ? 240 : kind === "cardio" ? 160 : 120);
-  if (cMax < cMin) { const swap = cMin; cMin = cMax; cMax = swap; }
-  const cRef = opt(cPick, kind === "cardio" ? 160 : c0);
-  const f = opt(fPick, kind === "cardio" ? 58 : f0);
-  const formula = r0(pRef * 4 + cRef * 4 + f * 9);
-  const kcalDefault = kind === "cardio" && !fieldSet(cPick) && !fieldSet(fPick) ? 1880 : formula;
-  const kcal = opt(kPick, kcalDefault);
-  return { bmr: r0(bmr), bmrSource: source, lbm: Math.round(lbm * 10) / 10, tdee: r0(bmr * mult), kcal, p: pMin, pMin, pMax, pRef, c: cMin, cMin, cMax, cRef, f, kind };
+  const [cMin, cMax] = bound(cLo, cHi, carbs.min, carbs.max);
+  const cRef = !filled(cPick) && (filled(cLo) || filled(cHi)) ? r0((cMin + cMax) / 2) : opt(cPick, carbs.ref);
+  const f = opt(fPick, fatFloor(r0((lean ? lbm : w) * fatRate)));
+  const kcal = opt(kPick, r0(pRef * 4 + cRef * 4 + f * 9));
+  return { bmr: r0(bmr), bmrSource: source, lbm: Math.round(lbm * 10) / 10, lean, tdee: r0(bmr * act), kcal, p: pMin, pMin, pMax, pRef, c: cMin, cMin, cMax, cRef, f, kind };
 }
 
 export type DayTargets = ReturnType<typeof calcTargets>;

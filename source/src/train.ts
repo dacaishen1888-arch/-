@@ -87,10 +87,10 @@ export function copySession(lifts: readonly Lift[], now = Date.now()): Lift[] {
 
 export type TrainDraft = { name: string; kg: number; reps: number; sets: number; part: TrainPart };
 
-const EXERCISE_RE = /(杠铃卧推|哑铃卧推|上斜哑铃卧推|上斜卧推|杠铃深蹲|深蹲|罗马尼亚硬拉|传统硬拉|硬拉|杠铃划船|哑铃划船|坐姿划船|杠铃肩推|哑铃侧平举|侧平举|双杠臂屈伸|臂屈伸|绳索夹胸|夹胸|引体向上|高位下拉|杠铃弯举|弯举|面拉|腿举|保加利亚分腿蹲|分腿蹲|腿屈伸|腿弯举|站姿提踵|提踵|卧推|划船|肩推|飞鸟|推举|楼梯机|跑步|椭圆机|椭圆|单车)/g;
+const EXERCISE_RE = /(杠铃卧推|哑铃卧推|上斜哑铃卧推|上斜卧推|杠铃深蹲|深蹲|罗马尼亚硬拉|传统硬拉|硬拉|杠铃划船|哑铃划船|坐姿划船|划船机|杠铃肩推|哑铃侧平举|侧平举|双杠臂屈伸|臂屈伸|绳索夹胸|夹胸|引体向上|高位下拉|杠铃弯举|弯举|面拉|腿举|保加利亚分腿蹲|分腿蹲|腿屈伸|腿弯举|站姿提踵|提踵|卧推|划船|肩推|飞鸟|推举|楼梯机|跑步机|爬坡|跑步|椭圆机|椭圆|单车)/g;
 
 function partOf(name: string): TrainPart {
-  if (/楼梯|跑步|椭圆|单车/.test(name)) return "cardio";
+  if (/楼梯|跑步|椭圆|单车|爬坡/.test(name)) return "cardio";
   const hit = EXERCISES.find((item) => item.name === name || name.includes(item.name) || item.name.includes(name));
   if (hit) return hit.part;
   if (/卧推|肩推|侧平举|臂屈伸|夹胸|飞鸟|推举/.test(name)) return "push";
@@ -105,23 +105,29 @@ function num(raw: string): number {
 }
 
 function draftFromSlice(name: string, slice: string): TrainDraft | null {
-  const cardio = /楼梯|跑步|椭圆|单车/.test(name);
+  const cardio = /楼梯|跑步|椭圆|单车|爬坡/.test(name);
   const weight = slice.match(/(\d+(?:\.\d+)?)\s*(?:kg|公斤|千克)/i);
   const resist = slice.match(/阻力\s*(\d+(?:\.\d+)?)/);
+  const total = slice.match(/(?:一共|总共|合计)\s*(\d+)\s*(?:个|次)/);
   const grouped = slice.match(/(\d+)\s*组\s*[×xX*]\s*(\d+)\s*(?:次|个)?/);
   const grouped2 = slice.match(/(\d+)\s*组\s*(\d+)\s*(?:次|个)/);
+  const repsThenSets = slice.match(/(\d+)\s*(?:次|个)\s*(\d+)\s*组/);
   const cross = slice.match(/(\d+)\s*[×xX*]\s*(\d+)\s*(?:次|个)?/);
   const minutes = slice.match(/(\d+)\s*分钟/);
+  const km = slice.match(/(\d+(?:\.\d+)?)\s*(?:公里|km)/i);
   const repsOnly = slice.match(/(\d+)\s*(?:个|次)/);
   if (cardio) {
     const mins = minutes ? num(minutes[1]) : 0;
-    if (!mins) return null;
-    return { name: name.slice(0, 24), kg: resist ? num(resist[1]) : (weight ? num(weight[1]) : 0), reps: Math.round(mins), sets: 1, part: "cardio" };
+    if (!mins && !km) return null;
+    const label = km ? `${name}${km[1]}公里` : name;
+    return { name: label.slice(0, 24), kg: resist ? num(resist[1]) : 0, reps: Math.round(mins || 1), sets: 1, part: "cardio" };
   }
   let sets = 1;
   let reps = 0;
-  if (grouped) { sets = Math.round(num(grouped[1])); reps = Math.round(num(grouped[2])); }
+  if (total) { sets = 1; reps = Math.round(num(total[1])); }
+  else if (grouped) { sets = Math.round(num(grouped[1])); reps = Math.round(num(grouped[2])); }
   else if (grouped2) { sets = Math.round(num(grouped2[1])); reps = Math.round(num(grouped2[2])); }
+  else if (repsThenSets) { reps = Math.round(num(repsThenSets[1])); sets = Math.round(num(repsThenSets[2])); }
   else if (cross && !weight) { sets = Math.round(num(cross[1])); reps = Math.round(num(cross[2])); }
   else if (cross && weight && cross.index !== weight.index) { sets = Math.round(num(cross[1])); reps = Math.round(num(cross[2])); }
   else if (repsOnly) reps = Math.round(num(repsOnly[1]));
@@ -129,6 +135,28 @@ function draftFromSlice(name: string, slice: string): TrainDraft | null {
   if (!(reps > 0) && !(kg > 0)) return null;
   if (!(reps > 0)) reps = 1;
   return { name: name.slice(0, 24), kg, reps, sets: Math.max(1, sets), part: partOf(name) };
+}
+
+/** 从「午饭…，下午卧推…」里摘掉训练分句，剩下的交给食物解析。 */
+export function foodRemainder(text: string): string {
+  const raw = text.trim();
+  if (!raw || parseTrainUtterance(raw)?.kind !== "log") return raw;
+  const kept: string[] = [];
+  for (const clause of raw.split(/[，,。；;\n]/)) {
+    const trimmed = clause.trim();
+    if (!trimmed || /^(?:一共|总共|合计|共)\s*\d+/.test(trimmed)) continue;
+    const local = parseTrainUtterance(trimmed);
+    if (local?.kind === "log" || local?.kind === "need") {
+      const hit = new RegExp(EXERCISE_RE.source).exec(trimmed);
+      const prefix = hit && (hit.index ?? 0) > 0
+        ? trimmed.slice(0, hit.index).replace(/(?:今天|下午|早上|晚上|中午|刚刚|去)?(?:练了|训练了|训练|练)[推背腿胸肩一二三四五六七八九十\s:：]*$/g, "").trim()
+        : "";
+      if (prefix && parseTrainUtterance(prefix)?.kind !== "log") kept.push(prefix);
+      continue;
+    }
+    kept.push(trimmed);
+  }
+  return kept.join("，").trim();
 }
 
 /** 训练描述解析成现有 Lift 字段。问句返回 ask，像训练但缺数字返回 need，食物句子返回 null。 */

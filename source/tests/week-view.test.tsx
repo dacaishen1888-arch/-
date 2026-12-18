@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import App from "../src/App";
-import { addDays, mondayOf, shanghaiToday } from "../src/logic";
+import { addDays, calcTargets, mondayOf, PROFILE_DEFAULT, shanghaiToday } from "../src/logic";
 
 describe("simple week view", () => {
   afterEach(() => cleanup());
@@ -53,23 +53,27 @@ describe("simple week view", () => {
     expect(badge.textContent).toContain("有氧日·中碳");
     expect(badge.getAttribute("data-kind")).toBe("cardio");
     expect(badge.getAttribute("data-manual")).toBe("0");
-    expect(screen.getByRole("img", { name: /1880/ }).getAttribute("aria-label")).toMatch(/160.175/);
-    expect(screen.getByRole("img", { name: /1880/ }).getAttribute("aria-label")).toMatch(/140.160/);
+    const cardio = calcTargets(PROFILE_DEFAULT, "cardio");
+    const train = calcTargets(PROFILE_DEFAULT, "train");
+    const rest = calcTargets(PROFILE_DEFAULT, "rest");
+    const cardioRing = screen.getByRole("img", { name: new RegExp(String(cardio.kcal)) }).getAttribute("aria-label") || "";
+    expect(cardioRing).toContain(`${cardio.pMin}–${cardio.pMax}`);
+    expect(cardioRing).toContain(`${cardio.cMin}–${cardio.cMax}`);
     fireEvent.click(screen.getByRole("button", { name: "休息日·低碳" }));
     expect(screen.getByTestId("day-type").textContent).toContain("休息日·低碳·手动");
-    expect(screen.getByRole("img", { name: /1725/ })).toBeTruthy();
+    expect(screen.getByRole("img", { name: new RegExp(String(rest.kcal)) })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "休息日·低碳" }));
     expect(screen.getByTestId("day-type").getAttribute("data-manual")).toBe("0");
     expect(screen.getByTestId("day-type").getAttribute("data-kind")).toBe("cardio");
     fireEvent.change(date, { target: { value: "2026-12-04" } });
     expect(screen.getByTestId("day-type").textContent).toContain("训练日·高碳");
-    expect(screen.getByRole("img", { name: /2115/ })).toBeTruthy();
+    expect(screen.getByRole("img", { name: new RegExp(String(train.kcal)) })).toBeTruthy();
     fireEvent.change(date, { target: { value: "2026-12-02" } });
     expect(screen.getByTestId("day-type").getAttribute("data-kind")).toBe("train");
-    expect(screen.getByTestId("leg-note").textContent).toContain("240");
+    expect(screen.getByTestId("leg-note").textContent).toContain(String(train.cMax));
     fireEvent.change(date, { target: { value: "2026-12-06" } });
     expect(screen.getByTestId("day-type").getAttribute("data-kind")).toBe("rest");
     expect(screen.queryByTestId("leg-note")).toBeNull();
-    expect(screen.getByRole("img", { name: /1725/ }).getAttribute("aria-label")).toMatch(/100.120/);
+    expect(screen.getByRole("img", { name: new RegExp(String(rest.kcal)) }).getAttribute("aria-label")).toContain(`${rest.cMin}–${rest.cMax}`);
   });
 });
