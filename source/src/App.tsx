@@ -12,11 +12,11 @@ import { LoginScreen } from "./loginScreen";
 import { requireLogin } from "./requireLogin";
 import { AccountSync, SyncDot, useSyncStatus } from "./accountSync";
 import { DayBoard, DayFigures, Sheet, dayTone, leadingBlanks, monthDates, shiftMonth, type CalCell } from "./dayBoard";
-import { installCloudSync, noteLogEntriesDeleted, restoreLogEntries, SYNC_APPLY_EVENT } from "./sync";
+import { installCloudSync, noteLiftEntriesDeleted, noteLogEntriesDeleted, restoreLogEntries, SYNC_APPLY_EVENT } from "./sync";
 import { noteLocalDataChanged } from "./syncBus";
 import { applyProposal, inferTdee, parseAdaptUndo, parseGoalPace, proposeWeek, type AdaptUndo, type GoalPace } from "./adaptive";
 import { cycleCaption, leanMass, parseCarbRules, partLabel, tierOf, PARTS, type CarbRules, type CarbTier, type TrainPart } from "./logic";
-import { parseLifts, type Lift } from "./train";
+import { parseLifts, type Lift, type TrainDraft } from "./train";
 import { TrainPanel } from "./trainUi";
 import { chainFoods } from "./chainFoods";
 import { HIT_RULE, adherenceStreak, weekSummary } from "./habit";
@@ -1329,13 +1329,16 @@ export default function App() {
   const [weekOn, setWeekOn] = useState<boolean>(false);
   const [rtOpen, setRtOpen0] = useState<boolean>(() => { try { return sessionStorage.getItem("ct_rt_open") === "1"; } catch (e) { return false; } });
   const setRtOpen = (v: boolean) => { setRtOpen0(v); try { sessionStorage.setItem("ct_rt_open", v ? "1" : "0"); } catch (e) { /* ignore */ } };
-  const [showAi, setShowAi] = useState<boolean>(false);
+  const [aiFloat, setAiFloat] = useState<boolean>(() => { try { return localStorage.getItem("fl_ai_float") !== "0"; } catch { return true; } });
+  const [aiOpen, setAiOpen] = useState(false);
   const [recentOpen, setRecentOpen] = useState<boolean>(true);
   const [mineOpen, setMineOpen] = useState<boolean>(false);
   const [myFoods, setMyFoods] = useState<Food[]>(() => load<Food[]>("fl_myfoods", []));
   const [mineUndo, setMineUndo] = useState<{ food: Food; index: number; n: number } | null>(null);
-  const mineTim = useRef(0);
-  useEffect(() => () => window.clearTimeout(mineTim.current), []);
+  const UNDO_MS = 3000;
+  const undoTim = useRef(0);
+  const undoKind = useRef<"" | "add" | "trash" | "mine">("");
+  useEffect(() => () => window.clearTimeout(undoTim.current), []);
   const [saveMine, setSaveMine] = useState<boolean>(true);
   useEffect(() => save("fl_myfoods", myFoods), [myFoods]);
 
@@ -1380,7 +1383,8 @@ export default function App() {
   const chooseMeal = (m: string, which: "add" | "edit") => { try { sessionStorage.setItem("ct_meal_pick", m); } catch (e) { /* ignore */ } if (which === "add") setAddMeal(m); else setEdMeal(m); };
   const [rg, setRg] = useState<string>("");
   const [msg, setMsg] = useState<string>("");
-  const flash = (m: string) => { setMsg(m); setTimeout(() => setMsg(""), 2500); };
+  const msgTim = useRef(0);
+  const flash = (m: string) => { setMsg(m); window.clearTimeout(msgTim.current); msgTim.current = window.setTimeout(() => setMsg(""), 2500); };
   const [tplName, setTplName] = useState<string>("训练日套餐");
   const [bk, setBk] = useState<string>("");
 
@@ -1469,13 +1473,25 @@ export default function App() {
   const g = parseFloat(grams) || (sel ? sel.g : 0);
 
   const [aT, setAT] = useState<{ t: string; ids: number[]; n: number } | null>(null);
-  const aTim = useRef<number>(0);
+  const [trash, setTrash] = useState<{ e: Entry; n: number } | null>(null);
+  const armUndo = (kind: "add" | "trash" | "mine") => {
+    undoKind.current = kind;
+    window.clearTimeout(undoTim.current);
+    undoTim.current = window.setTimeout(() => {
+      if (undoKind.current !== kind) return;
+      if (kind === "add") setAT(null);
+      if (kind === "trash") setTrash(null);
+      if (kind === "mine") setMineUndo(null);
+      undoKind.current = "";
+    }, UNDO_MS);
+  };
+  const showTrash = (e: Entry) => { setTrash({ e, n: Date.now() }); setAT(null); setMineUndo(null); armUndo("trash"); };
   const [sess, setSess] = useState<Entry[]>([]);
   const [sessOpen, setSessOpen] = useState(false);
   const [hl, setHl] = useState<number[]>([]);
-  const notify = (es: Entry[], text?: string) => { if (!es.length) return; const k = es.reduce((a: number, e: Entry) => a + e.k, 0); const t = text || (es.length === 1 ? `✓ 已添加 ${es[0].name}${es[0].grams ? ` ${r0(es[0].grams)}g` : ""} · ${r0(k)}kcal` : `✓ 已添加 ${es.length} 样 · ${r0(k)}kcal`); setAT((o: { n: number } | null) => ({ t, ids: es.map((e: Entry) => e.id), n: (o ? o.n : 0) + 1 })); window.clearTimeout(aTim.current); aTim.current = window.setTimeout(() => setAT(null), 2500); try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) { } setSess((S: Entry[]) => [...es, ...S]); setHl(es.map((e: Entry) => e.id)); window.setTimeout(() => setHl([]), 1400); };
+  const notify = (es: Entry[], text?: string) => { if (!es.length) return; const k = es.reduce((a: number, e: Entry) => a + e.k, 0); const t = text || (es.length === 1 ? `✓ 已添加 ${es[0].name}${es[0].grams ? ` ${r0(es[0].grams)}g` : ""} · ${r0(k)}kcal` : `✓ 已添加 ${es.length} 样 · ${r0(k)}kcal`); setMineUndo(null); setTrash(null); setAT((o: { n: number } | null) => ({ t, ids: es.map((e: Entry) => e.id), n: (o ? o.n : 0) + 1 })); armUndo("add"); try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) { } setSess((S: Entry[]) => [...es, ...S]); setHl(es.map((e: Entry) => e.id)); window.setTimeout(() => setHl([]), 1400); };
   const rmIds = (ids: number[]) => { const st = new Set(ids); Object.entries(log).forEach(([d, es]) => { const hit = ((es || []) as Entry[]).filter((e: Entry) => st.has(e.id)).map((e: Entry) => e.id); if (hit.length) noteLogEntriesDeleted(d, hit); }); const gone = Object.values(log).flat().filter((e: Entry) => st.has(e.id)).map((e: Entry) => e.name); setLog((L: Record<string, Entry[]>) => { const n: Record<string, Entry[]> = {}; Object.keys(L).forEach((d: string) => { n[d] = (L[d] || []).filter((e: Entry) => !st.has(e.id)); }); return n; }); setSess((S: Entry[]) => S.filter((e: Entry) => !st.has(e.id))); const sn = suppList.filter((it: SuppItem) => gone.some((name: string) => name === it.n || name.startsWith(it.n + " ×") || name.startsWith(suppEntryName(it)))).map((it: SuppItem) => it.n); if (sn.length) setSupp((S: Record<string, string[]>) => ({ ...S, [date]: (S[date] || []).filter((x: string) => !sn.includes(x)) })); };
-  const undoAT = () => { if (!aT) return; rmIds(aT.ids); setAT(null); window.clearTimeout(aTim.current); flash("已撤销"); };
+  const undoAT = () => { if (!aT) return; rmIds(aT.ids); setAT(null); undoKind.current = ""; window.clearTimeout(undoTim.current); flash("已撤销"); };
   const foodFromEntry = (e: Entry): Food | null => foodFromEntryEx(e, (n: string) => isBaseFoodName(n, BASE_NAMES));
   const rememberFoods = (fs: Food[]) => {
     const list = (fs || []).filter((f: Food) => f && f.n && !isBaseFoodName(f.n, BASE_NAMES));
@@ -1490,6 +1506,7 @@ export default function App() {
   const mult = sel ? (sel.su ? g : g / 100) : 0;
   const amt = sel && sel.su ? `${g}${sel.su}` : `${g}g`;
   const sRef = useRef<HTMLInputElement>(null);
+  const hitGuard = useRef<{ n: string; t: number }>({ n: "", t: 0 });
   const clearQ = () => { setQ(""); setPick(""); setGrams(""); setTimeout(() => sRef.current && sRef.current.focus(), 0); };
   const [tray, setTray] = useState<{ id: number; n: string; g: string; meal: string; x?: Food }[]>([]);
   const [batch, setBatch] = useState<string>("");
@@ -1506,10 +1523,9 @@ export default function App() {
     setMyFoods((M: Food[]) => M.filter((x: Food) => x.n !== food.n));
     setBSel((S: BSel[]) => S.filter((x: BSel) => x.f?.n !== food.n));
     setMineUndo((o) => ({ food, index, n: (o ? o.n : 0) + 1 }));
-    window.clearTimeout(mineTim.current);
-    mineTim.current = window.setTimeout(() => setMineUndo(null), 5000);
     setAT(null);
-    window.clearTimeout(aTim.current);
+    setTrash(null);
+    armUndo("mine");
   };
   const undoMyFood = () => {
     if (!mineUndo) return;
@@ -1521,7 +1537,8 @@ export default function App() {
       return next;
     });
     setMineUndo(null);
-    window.clearTimeout(mineTim.current);
+    undoKind.current = "";
+    window.clearTimeout(undoTim.current);
     flash("已撤销");
   };
   const bEntry = (x: BSel): Omit<Entry, "id"> => { if (x.f) return entryFromFood(x.f, parseFloat(x.q) || x.f.g, meal); const e = x.e as Entry; const m = parseFloat(x.q) || 1; return { meal, name: e.name, grams: e.grams * m, k: e.k * m, p: e.p * m, c: e.c * m, f: e.f * m }; };
@@ -1574,7 +1591,11 @@ export default function App() {
   useEffect(() => { if (!undoIds.length) return; const t = window.setTimeout(() => setUndoIds([]), 5000); return () => window.clearTimeout(t); }, [undoIds]);
   useEffect(() => { setUndoIds([]); }, [tab]);
   const undo = () => { const ids = new Set(undoIds); Object.entries(log).forEach(([d, es]) => { const hit = ((es || []) as Entry[]).filter((e: Entry) => ids.has(e.id)).map((e: Entry) => e.id); if (hit.length) noteLogEntriesDeleted(d, hit); }); setLog((L: Record<string, Entry[]>) => { const n: Record<string, Entry[]> = {}; Object.keys(L).forEach((d: string) => { n[d] = (L[d] || []).filter((e: Entry) => !ids.has(e.id)); }); return n; }); setUndoIds([]); flash("已撤销"); };
-  const cloneTo = (es: Entry[], when = date, remember = true, text?: string) => { const t = Date.now() * 1000 + logSeq.current; logSeq.current += Math.max(es.length, 1); setUndoIds(es.map((_: Entry, i: number) => t + i)); const ne = es.map((e: Entry, i: number) => ({ ...e, id: t + i })); setLog((L: Record<string, Entry[]>) => ({ ...L, [when]: [...(L[when] || []), ...ne] })); notify(ne, text); if (remember) rememberFoods(ne.map(foodFromEntry).filter((f: Food | null): f is Food => !!f)); };
+  const cloneTo = (es: Entry[], when = date, remember = true, text?: string): number[] => { const t = Date.now() * 1000 + logSeq.current; logSeq.current += Math.max(es.length, 1); const ids = es.map((_: Entry, i: number) => t + i); setUndoIds(ids); const ne = es.map((e: Entry, i: number) => ({ ...e, id: ids[i] })); setLog((L: Record<string, Entry[]>) => ({ ...L, [when]: [...(L[when] || []), ...ne] })); notify(ne, text); if (remember) rememberFoods(ne.map(foodFromEntry).filter((f: Food | null): f is Food => !!f)); return ids; };
+  const replaceFood = (when: string, ids: number[], items: Parameters<typeof entriesFromPending>[0]): number[] => { if (ids.length) { noteLogEntriesDeleted(when, ids); setLog((L: Record<string, Entry[]>) => ({ ...L, [when]: (L[when] || []).filter((e: Entry) => !ids.includes(e.id)) })); } return cloneTo(entriesFromPending(items, meal).map((e) => ({ ...e, id: 0 })), when, false); };
+  const undoFoodIds = (when: string, ids: number[]) => { if (!ids.length) return; noteLogEntriesDeleted(when, ids); setLog((L: Record<string, Entry[]>) => ({ ...L, [when]: (L[when] || []).filter((e: Entry) => !ids.includes(e.id)) })); setAT(null); undoKind.current = ""; window.clearTimeout(undoTim.current); };
+  const addLifts = (rows: TrainDraft[], when: string): number[] => { const base = Date.now(); const next: Lift[] = rows.map((row, i) => ({ id: base + i, name: row.name.slice(0, 24), kg: row.kg, reps: Math.max(1, Math.round(row.reps || 1)), sets: Math.max(1, Math.round(row.sets || 1)), part: row.part })); setLifts((cur) => ({ ...cur, [when]: [...(cur[when] || []), ...next] })); return next.map((lift) => lift.id); };
+  const undoLifts = (when: string, ids: number[]) => { if (!ids.length) return; noteLiftEntriesDeleted(when, ids); setLifts((cur) => ({ ...cur, [when]: (cur[when] || []).filter((lift) => !ids.includes(lift.id)) })); };
   const placeRoutine = (name: string, es: Entry[], q: number, meal: string) => { if (!es.length) { flash("这个常规还是空的"); return; } chooseMeal(meal, "add"); const items = es.map((e: Entry) => ({ ...applyQty({ ...e, qty: 1, name: e.name.replace(/\s*×[\d.]+$/, "") }, q), meal, source: "routine" as const })); cloneTo(items, date, false, `✓ 已添加 ${name}${q === 1 ? "" : ` ×${formatQty(q)}`} 到 ${meal}`); };
   const bfDone = useRef(false);
   useEffect(() => {
@@ -1654,7 +1675,6 @@ export default function App() {
   const [swipeId, setSwipeId] = useState(0);
   const [gramEdit, setGramEdit] = useState(0);
   const [mealEdit, setMealEdit] = useState("");
-  const [trash, setTrash] = useState<{ e: Entry; n: number } | null>(null);
   const swipeX = useRef(0);
   useEffect(() => { if (tab === "add") { const el = sRef.current; if (el) el.focus(); } }, [tab]);
   useEffect(() => {
@@ -1918,7 +1938,7 @@ export default function App() {
                   {q && <button type="button" className="ct-find-x" aria-label="清除" onClick={clearQ}>×</button>}
                   <button type="button" className="ct-icon" aria-label="拍照" onClick={() => document.querySelector<HTMLInputElement>("[data-testid=photo-camera]")?.click()}>拍</button>
                   <button type="button" className="ct-icon" aria-label="相册" onClick={() => document.querySelector<HTMLInputElement>("[data-testid=photo-album]")?.click()}>册</button>
-                  <button type="button" className="ct-icon" aria-label="扫码" onClick={() => document.querySelector<HTMLButtonElement>("[data-testid=scan-btn]")?.click()}>码</button>
+                  <button type="button" className="ct-icon" aria-label="扫码" onClick={() => { setAiOpen(true); window.setTimeout(() => document.querySelector<HTMLButtonElement>("[data-testid=scan-btn]")?.click(), 40); }}>码</button>
                 </div>
               </label>
 {!q.trim() && <Fragment>
@@ -1947,7 +1967,6 @@ export default function App() {
                 </select>
                 {Object.keys(tpls).map((n: string) => <button type="button" key={n} className="ct-chipbtn" onClick={() => placeRoutine(n, tpls[n] || [], 1, meal)}>{`套餐 ${n}`}</button>)}
               </div>
-              <AiChat buryTools slim compact={!showAi} foods={FOODS} date={date} meal={meal} today={today} setDate={setDate} setMeal={pickMeal} flash={flash} onNeedQwen={openAi} onRemember={(fs: Food[]) => rememberFoods(fs)} onCommit={(items, when) => { const es = entriesFromPending(items, meal).map((e) => ({ ...e, id: 0 })); rememberFoods(items.map(pendingToFood)); cloneTo(es, when, false); }} />
               {bMode && <div className="ct-batch" style={{ border: `1px solid ${MEAL_C[meal]}66`, background: `${MEAL_C[meal]}12`, borderRadius: 14, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ color: th.text.secondary, fontSize: 13 }}>{bSel.length ? `已选 ${bSel.length} 样 → ${meal}，可调整数量` : "点选搜索结果或「最近」里的食物，可多选"}</div>
                 {bSel.map((x: BSel) => <div key={x.key} style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -1961,13 +1980,13 @@ export default function App() {
               {q.trim() && !speechRows.length && !pick && matches.length > 0 && (
                 <div style={{ border: `1px solid ${th.border.default}`, borderRadius: 10, maxHeight: "55vh", overflowY: "auto", WebkitOverflowScrolling: "touch" }}>
                   {matches.slice(0, 30).map((f: Food) => {
-                    const addHit = () => { if (bMode) { bTog({ key: "f:" + f.n, f, q: String(gramsUsed(f.n, f.g)) }); return; } const e = entryFromFood(f, gramsUsed(f.n, f.g), meal); cloneTo([{ ...e, id: 0 }]); clearQ(); };
+                    const addHit = () => { const now = Date.now(); if (hitGuard.current.n === f.n && now - hitGuard.current.t < 400) return; hitGuard.current = { n: f.n, t: now }; if (bMode) { bTog({ key: "f:" + f.n, f, q: String(gramsUsed(f.n, f.g)) }); return; } const e = entryFromFood(f, gramsUsed(f.n, f.g), meal); cloneTo([{ ...e, id: 0 }]); clearQ(); };
                     return (
                     <div key={f.n} className={`ct-hit${bMode ? " batch" : ""}`} data-sel={bHas("f:" + f.n) ? "1" : undefined}>
                       {bMode && <span aria-hidden className="ct-tick" style={{ background: bHas("f:" + f.n) ? MEAL_C[meal] : "transparent", borderColor: MEAL_C[meal] }}>{bHas("f:" + f.n) ? "✓" : ""}</span>}
-                      <button type="button" onClick={addHit}>{f.n}{f.mine ? " ·我的" : ""}<small>{f.su ? `每${f.su} ` : "每100g "}{f.k}kcal · P{f.p} C{f.c} F{f.f}</small></button>
-                      <input inputMode="decimal" aria-label={`${f.n} 这次克数`} placeholder={String(gramsUsed(f.n, f.g))} value={rowG[f.n] ?? ""} onChange={(ev: ChangeEvent<HTMLInputElement>) => setRowG((M) => ({ ...M, [f.n]: ev.target.value.replace(/[^0-9.]/g, "") }))} />
-                      <button type="button" aria-label="调整克数" className="ct-ic" onClick={() => { setPick(f.n); setGrams(String(gramsUsed(f.n, f.g))); }}>✎</button>
+                      <button type="button" onPointerDown={(ev) => { if (ev.pointerType === "mouse" && ev.button !== 0) return; if (document.activeElement !== sRef.current) return; ev.preventDefault(); addHit(); }} onClick={addHit}>{f.n}{f.mine ? " ·我的" : ""}<small>{f.su ? `每${f.su} ` : "每100g "}{f.k}kcal · P{f.p} C{f.c} F{f.f}</small></button>
+                      <input inputMode="decimal" aria-label={`${f.n} 这次克数`} placeholder={String(gramsUsed(f.n, f.g))} value={rowG[f.n] ?? ""} onPointerDown={(ev) => { if (document.activeElement === sRef.current) ev.stopPropagation(); }} onChange={(ev: ChangeEvent<HTMLInputElement>) => setRowG((M) => ({ ...M, [f.n]: ev.target.value.replace(/[^0-9.]/g, "") }))} />
+                      <button type="button" aria-label="调整克数" className="ct-ic" onPointerDown={(ev) => { if (document.activeElement === sRef.current) ev.preventDefault(); }} onClick={() => { setPick(f.n); setGrams(String(gramsUsed(f.n, f.g))); }}>✎</button>
                     </div>
                     );
                   })}
@@ -2086,10 +2105,10 @@ export default function App() {
                           <select aria-label={`餐次 ${e.name}`} value={e.meal} onChange={(ev: ChangeEvent<HTMLSelectElement>) => patchLog(e.id, (x: Entry) => ({ ...x, meal: ev.target.value }))} className="ct-mini">{MEALS.map((mm: string) => <option key={mm} value={mm}>{mm}</option>)}</select>
                           {e.grams > 0 ? <input className="ct-mini" type="number" inputMode="decimal" aria-label={`克数 ${e.name}`} defaultValue={String(r0(e.grams))} key={`${e.id}-g-${r0(e.grams)}`} onClick={(ev) => ev.stopPropagation()} onBlur={(ev: { target: { value: string } }) => patchLog(e.id, (x: Entry) => scaleEntryGrams(x, parseFloat(ev.target.value)))} /> : <input className="ct-mini" type="number" inputMode="decimal" aria-label={`热量 ${e.name}`} defaultValue={String(r0(e.k))} key={`${e.id}-k-${r0(e.k)}`} onClick={(ev) => ev.stopPropagation()} onBlur={(ev: { target: { value: string } }) => patchLog(e.id, (x: Entry) => scaleEntryKcal(x, parseFloat(ev.target.value)))} />}
                           {e.qty ? <QtyPicker label={`记录${e.id}`} value={e.qty} onChange={(q: number) => setEntryQty(e.id, q)} /> : null}
-                          <button type="button" className="ct-ic" aria-label={`删除 ${e.name}`} onClick={(ev) => { ev.stopPropagation(); setTrash({ e, n: Date.now() }); del(e.id); }}>✕</button>
+                          <button type="button" className="ct-ic" aria-label={`删除 ${e.name}`} onClick={(ev) => { ev.stopPropagation(); showTrash(e); del(e.id); }}>✕</button>
                         </Fragment> : gramEdit === e.id ? <input className="ct-mini" type="number" inputMode="decimal" aria-label={`克数 ${e.name}`} defaultValue={String(r0(e.grams || e.k))} key={`${e.id}-tap`} onClick={(ev) => ev.stopPropagation()} onBlur={(ev: { target: { value: string } }) => { const n = parseFloat(ev.target.value); if (e.grams > 0) patchLog(e.id, (x: Entry) => scaleEntryGrams(x, n)); else patchLog(e.id, (x: Entry) => scaleEntryKcal(x, n)); setGramEdit(0); }} /> : <span className="ct-fmeta">{`${r0(e.k)} kcal · C${e.c.toFixed(0)} P${e.p.toFixed(0)} F${e.f.toFixed(0)}`}</span>}
                       </div>
-                      <button type="button" className="ct-swipe-del" aria-label={`删除 ${e.name}`} onClick={() => { setTrash({ e, n: Date.now() }); del(e.id); setSwipeId(0); }}>删除</button>
+                      <button type="button" className="ct-swipe-del" aria-label={`删除 ${e.name}`} onClick={() => { showTrash(e); del(e.id); setSwipeId(0); }}>删除</button>
                     </div>
                   ))}
                 </div>
@@ -2252,6 +2271,8 @@ export default function App() {
         <Text>打开今天页时，按当前时间在页面里留一条提示，比如还差多少蛋白。不弹窗。同一条每天只出现一次，点关闭就收起。</Text>
       </Section>}
       {tab === "mine" && <Section heading="AI 服务">
+        <Toggle label="AI 浮窗" value={aiFloat} onChange={(v: boolean) => { setAiFloat(v); if (!v) setAiOpen(false); try { localStorage.setItem("fl_ai_float", v ? "1" : "0"); } catch { /* ignore */ } }} />
+        <Text>默认开着。每个页面右下角有 AI 按钮，点开就能对话记食物和训练。关掉只隐藏按钮。</Text>
         <AiService flash={flash} />
       </Section>}
 
@@ -2350,9 +2371,12 @@ export default function App() {
       </Fragment>
       )}
       </div>
-      {mineUndo ? <div key={mineUndo.n} className="ct-atoast" role="status" aria-live="polite" data-testid="mine-undo"><span>{`已删除 ${mineUndo.food.n}`}</span><button type="button" onClick={undoMyFood}>撤销</button></div> : trash ? <div key={trash.n} className="ct-atoast" role="status" aria-live="polite"><span>{`已删除 ${trash.e.name}`}</span><button type="button" onClick={() => { const back = trash.e; setTrash(null); restoreLogEntries(date, [back]); setLog((L: Record<string, Entry[]>) => ({ ...L, [date]: [...(L[date] || []), back] })); }}>撤销</button></div> : aT ? <div key={aT.n} className="ct-atoast" role="status" aria-live="polite"><span>{aT.t}</span><button type="button" onClick={undoAT}>撤销</button></div> : null}
-      {msg && !aT && !mineUndo && <div style={{ position: "fixed", left: "50%", transform: "translateX(-50%)", bottom: "calc(120px + env(safe-area-inset-bottom) * 0.5)", zIndex: 60, background: "#1f1f1f", color: "#fff", border: "1px solid #34373c", padding: "10px 16px", borderRadius: 12, fontSize: 15 }}>{msg}</div>}
+      {mineUndo ? <div key={mineUndo.n} className="ct-atoast" role="status" aria-live="polite" data-testid="mine-undo"><span>{`已删除 ${mineUndo.food.n}`}</span><button type="button" onClick={undoMyFood}>撤销</button></div> : trash ? <div key={trash.n} className="ct-atoast" role="status" aria-live="polite" data-testid="undo-toast"><span>{`已删除 ${trash.e.name}`}</span><button type="button" onClick={() => { const back = trash.e; setTrash(null); undoKind.current = ""; window.clearTimeout(undoTim.current); restoreLogEntries(date, [back]); setLog((L: Record<string, Entry[]>) => ({ ...L, [date]: [...(L[date] || []), back] })); }}>撤销</button></div> : aT ? <div key={aT.n} className="ct-atoast" role="status" aria-live="polite" data-testid="undo-toast"><span>{aT.t}</span><button type="button" onClick={undoAT}>撤销</button></div> : null}
+      {msg && !aT && !mineUndo && !trash && <div style={{ position: "fixed", left: "50%", transform: "translateX(-50%)", bottom: "calc(120px + env(safe-area-inset-bottom) * 0.5)", zIndex: 60, background: "#1f1f1f", color: "#fff", border: "1px solid #34373c", padding: "10px 16px", borderRadius: 12, fontSize: 15 }}>{msg}</div>}
       {shot && <div className="ct-shot" data-share-hide="1" role="dialog" aria-label="长图预览"><img src={shot.url} alt="页面长图" /><p>长按图片可以保存到相册</p><div><a href={shot.url} download={shot.name}>下载</a><button type="button" onClick={() => { URL.revokeObjectURL(shot.url); setShot(null); }}>关闭</button></div></div>}
+      {aiFloat && !aiOpen && createPortal(<button type="button" className="ct-ai-fab" data-testid="ai-fab" aria-label="打开 AI 对话" onClick={() => setAiOpen(true)}>AI</button>, document.body)}
+      {aiOpen && createPortal(<button type="button" className="ct-ai-mask" aria-label="收起 AI 对话" onClick={() => setAiOpen(false)} />, document.body)}
+      {createPortal(<div className={aiOpen ? "ct-ai-panel" : "ct-ai-park"} data-testid="ai-panel" data-open={aiOpen ? "1" : "0"} aria-hidden={aiOpen ? undefined : true}><div className="ct-ai-frame"><AiChat panel direct slim foods={FOODS} date={date} meal={meal} today={today} setDate={setDate} setMeal={pickMeal} flash={flash} onClose={() => setAiOpen(false)} onNeedQwen={() => { setAiOpen(true); }} onRemember={(fs: Food[]) => rememberFoods(fs)} onCommit={(items, when) => { const es = entriesFromPending(items, meal).map((e) => ({ ...e, id: 0 })); rememberFoods(items.map(pendingToFood)); return cloneTo(es, when, false); }} onReplace={replaceFood} onUndoFood={undoFoodIds} onTrain={addLifts} onUndoTrain={undoLifts} /></div></div>, document.body)}
       {createPortal(<nav className="ct-tabbar">
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 56px 1fr 1fr", gap: 2, width: "100%", alignItems: "center" }}>
           {([{ v: "log", l: "今日", kind: "today" }, { v: "train", l: "训练", kind: "train" }] as const).map((t) => <button key={t.v} type="button" className={`ct-tab${tab === t.v ? " on" : ""}`} aria-label={t.l} aria-current={tab === t.v ? "page" : undefined} onClick={() => { setTab(t.v); window.scrollTo(0, 0); }}><span className="ct-tab-i"><TabMark kind={t.kind} on={tab === t.v} /></span><span>{t.l}</span></button>)}
@@ -2687,6 +2711,33 @@ select.ct-mini{width:88px}
 .ct-shot div{display:flex;gap:8px}
 .ct-shot a,.ct-shot button{min-height:44px;padding:0 16px;border-radius:12px;border:none;background:#d4376c;color:#fff;font-weight:700;text-decoration:none;display:inline-flex;align-items:center}
 details summary::-webkit-details-marker{display:none}
+.ct-hit{align-items:stretch}
+.ct-hit>button{touch-action:manipulation}
+.ct-hit>button:not(.ct-ic){align-self:stretch;width:100%}
+.ct-hit>button:active{transform:none}
+.ct-ai-fab{position:fixed;right:14px;bottom:calc(env(safe-area-inset-bottom) + 86px);z-index:56;width:52px;height:52px;border-radius:26px;border:1px solid rgba(227,179,76,.5);background:linear-gradient(160deg,#3a2430,#1a1016);color:#f6e7c1;font-size:15px;font-weight:800;letter-spacing:.04em;box-shadow:0 8px 22px rgba(0,0,0,.45);cursor:pointer;touch-action:manipulation;white-space:nowrap}
+.ct-ai-mask{position:fixed;left:0;right:0;top:0;bottom:calc(env(safe-area-inset-bottom) + 76px);z-index:62;border:none;background:rgba(0,0,0,.45);padding:0}
+.ct-ai-panel{position:fixed;left:10px;right:10px;top:calc(env(safe-area-inset-top) + 8px);bottom:calc(env(safe-area-inset-bottom) + 86px);z-index:64;display:flex;background:#1c1218;border:1px solid rgba(227,179,76,.32);border-radius:20px;overflow:hidden;box-shadow:0 16px 40px rgba(0,0,0,.5)}
+.ct-ai-park{position:fixed;left:0;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none}
+.ct-ai-frame{flex:1;min-height:0;min-width:0;display:flex}
+.ct-ai-sheet{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;gap:8px;padding:10px 12px 12px;box-sizing:border-box;background:#1c1218}
+.ct-ai-head{order:0;flex:none;display:flex;align-items:center;gap:6px;min-width:0}
+.ct-ai-head b{flex:none;color:#fff;font-size:16px;white-space:nowrap}
+.ct-ai-head [data-testid=ai-qwen-status]{flex:none;font-size:12px;color:#cbb6c0;white-space:nowrap}
+.ct-ai-head [data-testid=ai-qwen-status].on{color:#e3b34c}
+.ct-ai-head button{flex:none;min-height:32px;padding:0 8px;border-radius:10px;border:1px solid rgba(227,179,76,.28);background:#24161c;color:#f6e7c1;font-size:13px;font-weight:700;white-space:nowrap;touch-action:manipulation}
+.ct-ai-link{order:1;flex:none;max-height:46%;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:8px;border-radius:14px;background:#140c10;border:1px solid rgba(227,179,76,.2)}
+.ct-ai-sheet .ct-chat{order:2;flex:1 1 auto;min-height:0;max-height:none}
+.ct-ai-sheet .ct-pend,.ct-ai-sheet [data-testid=ai-error]{order:3;flex:none}
+.ct-ai-sheet .ct-ai-compose,.ct-ai-sheet .ct-ai-input,.ct-ai-sheet .ct-ai-sendrow{order:4;flex:none}
+.ct-ai-sheet .ct-ai-sendrow label{display:none}
+.ct-ai-sheet .ct-ai-tools{order:5;flex:none;flex-wrap:nowrap;overflow-x:auto}
+.ct-ai-sheet .ct-ai-tools button,.ct-ai-sheet .ct-ai-tools label{white-space:nowrap;flex:none}
+.ct-ai-input{width:100%;box-sizing:border-box;resize:none;white-space:pre-wrap}
+.ct-ai-edit{display:flex;align-items:center;gap:8px;color:#fff;min-width:0}
+.ct-ai-edit span:first-child{flex:1 1 auto;min-width:0;white-space:normal}
+.ct-ai-edit input{width:72px;min-height:40px;border-radius:10px;border:1px solid #5c3c48;background:#140c10;color:#fff;font-size:16px}
+.ct-ai-sheet [data-testid=ai-undo-food],.ct-ai-sheet [data-testid=ai-undo-train]{min-height:36px;padding:0 12px;border-radius:10px;border:1px solid rgba(227,179,76,.35);background:transparent;color:#e3b34c;font-weight:700;white-space:nowrap}
 `;
 
 type CalloutRow = { label: string; value: string; pct: string; tone: string; color: string; deep: string; track: string; frac: number; side: "l" | "r"; slot: "t" | "b" };

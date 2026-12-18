@@ -3,9 +3,14 @@ import { Text } from "grok/canvas";
 import { COMMON_FOODS, SHORTCUTS, hitFromShortcut, looksLikeLabel, recallBarcode, rememberBarcode, type BarHit } from "./commonFoods";
 import { contributeBarcode, lookupBarcode, syncToken, toPer100 } from "./barcodeLookup";
 import { MEALS, type Food } from "./logic";
+import { useSyncStatus } from "./accountSync";
 import { AiNeedConnect, aiRoute, chat } from "./aiClient";
 import { addLocalHit, buildChatMessages, dedupeSentences, entriesFromPending, fallbackTurn, loadAi, loadTalk, looksLikeApiKey, newPendingId, pendingFromHit, pendingFromPhoto, pendingToFood, per100, resolveTurn, saveTalk, scalePending, upsertPending, withBase, PHOTO_SYS, type PendingFood, type ReplyFormat } from "./aiChat";
 import { portionFromName } from "./parseMeal";
+import { QwenKeyBox, loadQwenKey } from "./qwenKey";
+import { QwenOauthPanel } from "./qwenOauth";
+import { getEngine } from "./sync";
+import { formatTrainReply, parseTrainUtterance, type TrainDraft } from "./train";
 
 const MEAL_C: Record<string, string> = { "早餐": "#f0c85a", "训练后": "#ff7aa2", "午餐": "#e2b6f2", "晚餐": "#d08ae0", "加餐": "#ffb086" };
 
@@ -57,20 +62,27 @@ function answerKnown(text: string, connectQwen: boolean): string {
   return `${food.name}大约每100g ${Math.round(food.k)} kcal，蛋白 ${food.p}g、碳水 ${food.c}g、脂肪 ${food.f}g。这是内置估算，没有写入饮食记录。`;
 }
 
-export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, onRemember, onNeedQwen, compact = false, slim = false, buryTools = false, foods = [] }: {
+export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, onRemember, onNeedQwen, onReplace, onUndoFood, onTrain, onUndoTrain, onClose, compact = false, slim = false, buryTools = false, panel = false, direct = false, foods = [] }: {
   date: string;
   meal: string;
   today: string;
   setDate: (d: string) => void;
   setMeal: (m: string) => void;
   flash: (m: string) => void;
-  onCommit: (items: PendingFood[], when: string) => void;
+  onCommit: (items: PendingFood[], when: string) => void | number[];
   onRemember: (foods: BarFood[]) => void;
   onNeedQwen?: () => void;
+  onReplace?: (when: string, ids: number[], items: PendingFood[]) => void | number[];
+  onUndoFood?: (when: string, ids: number[]) => void;
+  onTrain?: (lifts: TrainDraft[], when: string) => void | number[];
+  onUndoTrain?: (when: string, ids: number[]) => void;
+  onClose?: () => void;
   compact?: boolean;
   slim?: boolean;
   foods?: readonly Food[];
   buryTools?: boolean;
+  panel?: boolean;
+  direct?: boolean;
 }) {
   const [messages, setMessages] = useState<Msg[]>(() => loadTalk().messages);
   const [format, setFormat] = useState<ReplyFormat | "">(() => loadTalk().format);
@@ -85,6 +97,13 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   const [barDraft, setBarDraft] = useState({ n: "", k: "", p: "", c: "", f: "", basis: "100g", g: "100" });
   const [scan, setScan] = useState(false);
   const [foodsOpen, setFoodsOpen] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [keyRev, setKeyRev] = useState(0);
+  const syncStatus = useSyncStatus();
+  const qwenOn = keyRev >= 0 && (!!loadQwenKey() || (syncStatus.loggedIn && getEngine().profile().qwenLinked));
+  const [lastFood, setLastFood] = useState<{ when: string; ids: number[]; items: PendingFood[] } | null>(null);
+  const [lastTrain, setLastTrain] = useState<{ when: string; ids: number[]; text: string } | null>(null);
+  const lastFoodRef = useRef<{ when: string; ids: number[]; items: PendingFood[] } | null>(null);
   const box = useRef<HTMLDivElement | null>(null);
   const vid = useRef<HTMLVideoElement | null>(null);
   const stopRef = useRef<(() => void) | null>(null);
@@ -110,20 +129,54 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   const applyTurn = (turn: { pending: PendingFood[]; reply: string; date: string | null; intent: string; error?: string; format?: ReplyFormat; lock?: boolean }) => {
     if (turn.error) setErr(`${turn.error}。饮食记录没有改动。`);
     if (turn.lock && turn.format) setFormat(turn.format);
-    setPending(turn.pending);
     if (turn.date && turn.intent !== "chat") { dateRef.current = turn.date; setDate(turn.date); }
     if (turn.intent !== "chat") {
       const remembered = turn.pending.filter((p) => !p.missing).map(pendingToFood);
       if (remembered.length) onRemember(remembered);
     }
-    pushBot(turn.reply || (turn.error ? "没有解析出内容，饮食记录没有改动。" : "…"));
+    let committed = false;
+    const ready = turn.pending.filter((p) => !p.missing);
+    const held = turn.pending.filter((p) => p.missing);
+    if (direct && turn.intent !== "chat" && !turn.error && ready.length) {
+      const when = turn.date || dateRef.current;
+      const revising = turn.intent === "revise" && !!lastFoodRef.current;
+      const ids = revising
+        ? (onReplace?.(lastFoodRef.current!.when, lastFoodRef.current!.ids, ready) || [])
+        : (onCommit(ready, when) || []);
+      const saved = { when, ids: Array.isArray(ids) ? ids : [], items: ready };
+      lastFoodRef.current = saved;
+      setLastFood(saved);
+      setPending(held);
+      committed = true;
+    } else setPending(turn.pending);
+    let reply = turn.reply || (turn.error ? "没有解析出内容，饮食记录没有改动。" : "…");
+    if (committed) {
+      const when = turn.date || dateRef.current;
+      reply = reply.replace(/点确认添加才会写入。?/g, "").replace(/还没写入饮食记录。?/g, "").replace(/需要用户点确认添加。?/g, "").trim();
+      reply = `${reply}\n已记入 ${when}。可点撤销，或改克数。`.trim();
+    }
+    pushBot(reply);
   };
 
   const sendText = async (text: string) => {
     const shown = text.trim();
     if (!shown || busy) { if (!shown) setErr("先说一下吃了什么，或问一个营养问题"); return; }
-    if (looksLikeApiKey(shown)) { setErr(aiRoute() === "legacy" || aiRoute() === "need-zhipu" || aiRoute() === "zhipu" || aiRoute() === "qwen-zhipu" ? "请到设置里填写智谱 Key。对话不会保存或上传这段文字。" : "请到设置里连接千问账号。对话不会保存或上传这段文字。"); return; }
+    if (looksLikeApiKey(shown)) { setErr(aiRoute() === "legacy" || aiRoute() === "need-zhipu" || aiRoute() === "zhipu" || aiRoute() === "qwen-zhipu" ? "请到设置里填写智谱 Key。对话不会保存或上传这段文字。" : "请点「接入千问」，粘贴阿里云百炼 API Key。对话不会保存或上传这段文字。"); return; }
     setErr(""); setNeedQwen(false); setBusy(true); setTxt("");
+    const train = parseTrainUtterance(shown);
+    if (train) {
+      setMessages((m) => [...m, { id: newPendingId(), role: "user", text: shown }]);
+      if (train.kind === "log") {
+        const when = dateRef.current;
+        const ids = onTrain?.(train.lifts, when) || [];
+        const text = formatTrainReply(train.lifts);
+        setLastTrain({ when, ids: Array.isArray(ids) ? ids : [], text });
+        pushBot(`已记入 ${when} 的训练：${text}。没有改饮食记录。`);
+      } else if (train.kind === "ask") pushBot("这是训练问题，没有记入训练记录，也没有改饮食。");
+      else pushBot("可以说成「卧推120kg 4组×4次」「引体向上100个」或「楼梯机阻力10 50分钟」，这样才会记入训练。");
+      setBusy(false);
+      return;
+    }
     setMessages((m) => [...m, { id: newPendingId(), role: "user", text: shown }]);
     const route = aiRoute();
     const noModel = route === "need-qwen" || route === "need-zhipu" || (route === "legacy" && !loadAi().key.trim());
@@ -313,9 +366,39 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
   const lab: CSSProperties = { minHeight: 44, display: "inline-flex", alignItems: "center", padding: "0 14px", borderRadius: 10, border: "1px solid #5c3c48", color: "#f2f3f5", fontSize: 15, cursor: "pointer" };
 
   const photoPick = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onPhoto(f); };
+  const clearTalk = () => { setMessages([]); setFormat(""); saveTalk([], ""); };
+  const undoFood = () => {
+    if (!lastFood) return;
+    onUndoFood?.(lastFood.when, lastFood.ids);
+    lastFoodRef.current = null;
+    setLastFood(null);
+    pushBot("已撤销刚添加的食物。");
+  };
+  const undoTrain = () => {
+    if (!lastTrain) return;
+    onUndoTrain?.(lastTrain.when, lastTrain.ids);
+    setLastTrain(null);
+    pushBot("已撤销刚记入的训练。");
+  };
+  const editLastGrams = (id: string, grams: number) => {
+    if (!lastFood) return;
+    const items = lastFood.items.map((item) => item.id === id ? scalePending(item, grams) : item);
+    const ids = onReplace?.(lastFood.when, lastFood.ids, items) || lastFood.ids;
+    const saved = { ...lastFood, ids: Array.isArray(ids) ? ids : lastFood.ids, items };
+    lastFoodRef.current = saved;
+    setLastFood(saved);
+  };
   return (
-    <div data-testid="ai-chat" style={{ border: compact ? "none" : "1px solid #5c3c48", borderRadius: compact ? 0 : 16, padding: compact ? 0 : 12, display: "flex", flexDirection: "column", gap: 10, background: compact ? "transparent" : "#1c1218" }}>
-      <div className={buryTools ? "ct-bury" : undefined} style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+    <div data-testid="ai-chat" className={panel ? "ct-ai-sheet" : undefined} style={panel ? undefined : { border: compact ? "none" : "1px solid #5c3c48", borderRadius: compact ? 0 : 16, padding: compact ? 0 : 12, display: "flex", flexDirection: "column", gap: 10, background: compact ? "transparent" : "#1c1218" }}>
+      {panel && <header className="ct-ai-head">
+        <b>对话</b>
+        <span data-testid="ai-qwen-status" className={qwenOn ? "on" : ""}>{qwenOn ? "已接入千问" : "未接入"}</span>
+        <button type="button" data-testid="ai-qwen-connect" onClick={() => setLinkOpen((v) => !v)}>{qwenOn ? "千问" : "接入千问"}</button>
+        <button type="button" onClick={clearTalk}>清空</button>
+        <button type="button" data-testid="ai-close" onClick={onClose}>关闭</button>
+      </header>}
+      {panel && linkOpen && <div data-testid="ai-qwen-panel" className="ct-ai-link"><QwenKeyBox onChange={() => setKeyRev((n) => n + 1)} /><QwenOauthPanel /></div>}
+      <div className={`${buryTools ? "ct-bury" : ""} ct-ai-tools`} style={{ display: "flex", flexWrap: panel ? "nowrap" : "wrap", gap: 8, overflowX: panel ? "auto" : undefined }}>
         <label style={lab}>拍照<input data-testid="photo-camera" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>
         <label style={{ ...lab, background: "#24161c" }}>从相册选<input data-testid="photo-album" type="file" accept="image/*" style={{ display: "none" }} onChange={photoPick} /></label>
         <button type="button" data-testid="scan-btn" onClick={() => scan ? stopCam() : startCam()} style={{ ...lab, background: "#24161c" }}>{scan ? "停止扫码" : "扫条码"}</button>
@@ -371,17 +454,23 @@ export function AiChat({ date, meal, today, setDate, setMeal, flash, onCommit, o
           </div>
         </div>
       )}
-      {!compact && <div className="ct-meals" role="group" aria-label="对话餐次">
+      {direct && lastFood && <div data-testid="ai-last-food" className="ct-pend">
+        <div style={{ color: "#fff", fontWeight: 700 }}>{`刚记入 ${lastFood.when}`}</div>
+        {lastFood.items.map((p) => <label key={`${p.id}-${p.grams}`} className="ct-ai-edit"><span>{p.name}</span><input aria-label={`${p.name} 已添加克数`} inputMode="decimal" defaultValue={String(Math.round(p.grams * 10) / 10)} onBlur={(e: ChangeEvent<HTMLInputElement>) => { const v = parseFloat(e.target.value); if (!(v >= 0) || v === p.grams) return; editLastGrams(p.id, v); }} /><span>克</span></label>)}
+        <button type="button" data-testid="ai-undo-food" onClick={undoFood}>撤销这餐</button>
+      </div>}
+      {direct && lastTrain && <div data-testid="ai-last-train" className="ct-pend"><span>{lastTrain.text}</span><button type="button" data-testid="ai-undo-train" onClick={undoTrain}>撤销训练</button></div>}
+      {!compact && <div className="ct-meals ct-ai-compose" role="group" aria-label="对话餐次">
         {MEALS.map((m) => <button type="button" key={m} className={m === meal ? "on" : ""} aria-pressed={m === meal} onClick={() => setMeal(m)} style={m === meal ? { background: MEAL_C[m], borderColor: MEAL_C[m], color: "#1a1008" } : undefined}>{m}</button>)}
       </div>}
-      {!compact && <textarea data-testid="ai-txt" value={txt} placeholder="例如：午餐一碗饭、两个鸡蛋、一掌鸡胸。米饭改成150克。或：九牛巴氏鲜奶200毫升" rows={2} onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setTxt(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(txt); } }} style={{ minHeight: 64, padding: 10, borderRadius: 12, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 }} />}
-      {!compact && <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <button type="button" data-testid="ai-send" disabled={busy} onClick={() => sendText(txt)} style={{ minHeight: 44, padding: "0 16px", borderRadius: 12, border: "none", background: "#e3b34c", color: "#1a1008", fontWeight: 700, fontSize: 16, opacity: busy ? 0.6 : 1 }}>发送</button>
-        <label style={lab}>拍照识标签<input data-testid="photo-input" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>
-        <label style={{ ...lab, background: "#24161c" }}>相册条码<input data-testid="barcode-file" type="file" accept="image/*" style={{ display: "none" }} onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; readBarcodeFile(f).then((c) => { if (c) { setCode(c.replace(/\D/g, "")); lookup(c); } else setErr("这张图里没有认出条码。可以改拍营养成分表，或手动输入。"); }); }} /></label>
+      {!compact && <textarea className="ct-ai-input" data-testid="ai-txt" value={txt} placeholder="例如：午餐一碗饭、两个鸡蛋、一掌鸡胸。米饭改成150克。或：九牛巴氏鲜奶200毫升" rows={2} onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setTxt(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(txt); } }} style={{ minHeight: 64, padding: 10, borderRadius: 12, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16 }} />}
+      {!compact && <div className="ct-ai-sendrow" style={{ display: "flex", flexWrap: "nowrap", gap: 8 }}>
+        <button type="button" data-testid="ai-send" disabled={busy} onClick={() => sendText(txt)} style={{ minHeight: 44, padding: "0 16px", borderRadius: 12, border: "none", background: "#e3b34c", color: "#1a1008", fontWeight: 700, fontSize: 16, whiteSpace: "nowrap", opacity: busy ? 0.6 : 1 }}>发送</button>
+        {!panel && <label style={lab}>拍照识标签<input data-testid="photo-input" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={photoPick} /></label>}
+        {!panel && <label style={{ ...lab, background: "#24161c" }}>相册条码<input data-testid="barcode-file" type="file" accept="image/*" style={{ display: "none" }} onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; readBarcodeFile(f).then((c) => { if (c) { setCode(c.replace(/\D/g, "")); lookup(c); } else setErr("这张图里没有认出条码。可以改拍营养成分表，或手动输入。"); }); }} /></label>}
       </div>}
       {scan && <video ref={vid} playsInline muted style={{ width: "100%", maxHeight: 240, borderRadius: 10, background: "#000" }} />}
-      {!compact && <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end" }}>
+      {!compact && !panel && <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end" }}>
         <label style={{ display: "flex", flexDirection: "column", gap: 4, flex: "1 1 140px" }}><span style={{ color: "#8e8e93", fontSize: 13 }}>手动输入条码</span><input data-testid="barcode-code" inputMode="numeric" value={code} onChange={(e: ChangeEvent<HTMLInputElement>) => setCode(e.target.value.replace(/\D/g, ""))} placeholder="6959909102831" style={{ minHeight: 44, borderRadius: 10, border: "1px solid #5c3c48", background: "#140c10", color: "#fff", fontSize: 16, padding: "0 10px" }} /></label>
         <button type="button" data-testid="barcode-lookup" onClick={() => lookup(code)} style={{ ...lab, background: "#24161c" }}>查询</button>
       </div>}

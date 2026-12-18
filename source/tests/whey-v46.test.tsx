@@ -85,7 +85,7 @@ describe("v46 whey defaults and my foods", () => {
     expect(JSON.parse(localStorage.getItem("fl_log") || "{}")[today][0]).toMatchObject(logged);
   });
 
-  it("drops the food undo after about five seconds", () => {
+  it("drops the food undo after about three seconds", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     window.setTimeout = setTimeout as typeof window.setTimeout;
     window.clearTimeout = clearTimeout as typeof window.clearTimeout;
@@ -97,7 +97,7 @@ describe("v46 whey defaults and my foods", () => {
     fireEvent.click(screen.getByTestId("mine-toggle"));
     fireEvent.click(screen.getByRole("button", { name: "删除 回填酸奶" }));
     expect(screen.getByTestId("mine-undo").textContent).toContain("已删除 回填酸奶");
-    act(() => { vi.advanceTimersByTime(4999); });
+    act(() => { vi.advanceTimersByTime(2999); });
     expect(screen.getByTestId("mine-undo")).toBeTruthy();
     act(() => { vi.advanceTimersByTime(1); });
     expect(screen.queryByTestId("mine-undo")).toBeNull();

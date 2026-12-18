@@ -79,9 +79,14 @@ describe("qwen authorization", () => {
     await screen.findByTestId("qwen-code");
     expect(popup.location.replace).toHaveBeenCalledWith(AUTH);
     const link = screen.getByTestId("qwen-open") as HTMLAnchorElement;
-    expect(link.textContent).toBe("去千问授权");
+    expect(link.textContent).toBe("打开千问授权页");
     expect(link.getAttribute("href")).toBe(AUTH);
-    expect(screen.queryByTestId("qwen-copy")).toBeNull();
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    expect(screen.getByTestId("qwen-copy").textContent).toBe("复制验证码");
+    expect(screen.getByTestId("qwen-steps").textContent).toContain("Sign in");
+    expect(screen.getByTestId("qwen-steps").textContent).toContain("切回本页自动生效");
+    expect(screen.getByTestId("qwen-countdown").textContent).toMatch(/^(10:00|9:5\d)$/);
     expect(screen.getByTestId("qwen-user-code").textContent).toBe("备用验证码：JLVV-LLNW");
   });
 
@@ -90,7 +95,7 @@ describe("qwen authorization", () => {
     vi.stubGlobal("open", vi.fn(() => null));
     fireEvent.click(await openMine());
     await screen.findByTestId("qwen-code");
-    expect(screen.getByText("还差一步：去千问确认授权")).toBeTruthy();
+    expect(screen.getByText("还差一步：打开千问授权页")).toBeTruthy();
     expect((screen.getByTestId("qwen-open") as HTMLAnchorElement).getAttribute("href")).toBe(AUTH);
   });
 
