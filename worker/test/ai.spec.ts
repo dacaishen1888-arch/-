@@ -90,6 +90,55 @@ describe("free built-in AI", () => {
     expect(seen[1]?.thinking).toBeUndefined();
   });
 
+  it("switches to glm-4-flash-250414 when glm-4.7-flash returns 429 code 1305", async () => {
+    (env as { ZHIPU_API_KEY?: string }).ZHIPU_API_KEY = SECRET;
+    const token = await login();
+    const seen: { model?: string; thinking?: unknown }[] = [];
+    const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      seen.push({ model: body.model, thinking: body.thinking });
+      expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${SECRET}`);
+      if (body.model === "glm-4.7-flash") {
+        return Response.json({ error: { code: "1305", message: "该模型当前访问量过大" } }, { status: 429 });
+      }
+      expect(body.model).toBe("glm-4-flash-250414");
+      expect(body.thinking).toBeUndefined();
+      return Response.json({ choices: [{ message: { content: "兜底回复" } }] });
+    };
+    const res = await api("/ai/chat", {
+      method: "POST",
+      token,
+      body: { messages: [{ role: "user", content: "你好" }] },
+      deps: mailDeps(fetchImpl),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ content: "兜底回复", model: "glm-4-flash-250414" });
+    expect(seen.map((item) => item.model)).toEqual(["glm-4.7-flash", "glm-4-flash-250414"]);
+    expect(seen[0]?.thinking).toEqual({ type: "disabled" });
+  });
+
+  it("switches to the next free vision model after a 429", async () => {
+    (env as { ZHIPU_API_KEY?: string }).ZHIPU_API_KEY = SECRET;
+    const token = await login();
+    const seen: string[] = [];
+    const fetchImpl = async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      seen.push(body.model);
+      expect(body.thinking).toBeUndefined();
+      if (body.model === "glm-4.6v-flash") return Response.json({ error: { code: "1305", message: "该模型当前访问量过大" } }, { status: 429 });
+      return Response.json({ choices: [{ message: { content: "看到了" } }] });
+    };
+    const res = await api("/ai/chat", {
+      method: "POST",
+      token,
+      body: { messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/jpeg;base64,aaaa" } }, { type: "text", text: "这是什么" }] }] },
+      deps: mailDeps(fetchImpl),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ content: "看到了", model: "glm-4v-flash" });
+    expect(seen).toEqual(["glm-4.6v-flash", "glm-4v-flash"]);
+  });
+
   it("rate limits a user after 20 calls in the same minute", async () => {
     (env as { ZHIPU_API_KEY?: string }).ZHIPU_API_KEY = SECRET;
     const token = await login();
