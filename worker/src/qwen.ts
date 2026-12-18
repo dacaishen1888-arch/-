@@ -119,7 +119,7 @@ function startFailure(status: number, body: unknown): string {
     : "千问授权服务暂时不可用（HTTP " + status + "），请稍后再试";
 }
 
-async function hit(db: D1Database, userId: string, kind: string, now: number, windowMs: number, max: number, message: string): Promise<void> {
+export async function hit(db: D1Database, userId: string, kind: string, now: number, windowMs: number, max: number, message: string): Promise<void> {
   const since = now - windowMs;
   const row = await db.prepare("SELECT COUNT(*) AS n FROM qwen_hits WHERE user_id = ? AND kind = ? AND at > ?")
     .bind(userId, kind, since)
@@ -279,7 +279,7 @@ function contentText(content: unknown): string {
   return content.map((part) => (part && typeof part === "object" && "text" in part ? String((part as { text?: string }).text || "") : "")).join("");
 }
 
-function sanitizeMessages(raw: unknown): { messages: unknown[]; vision: boolean } {
+export function sanitizeMessages(raw: unknown): { messages: unknown[]; vision: boolean } {
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > 40) throw new HttpError(400, "请求格式不对");
   let vision = false;
   const messages = raw.map((item) => {

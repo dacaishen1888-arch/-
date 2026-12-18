@@ -11,6 +11,7 @@ export default defineConfig({
           RESEND_API_KEY: "re_test_not_a_secret",
           QWEN_TOKEN_KEY: "test-qwen-token-key-32",
           ADMIN_EMAILS: "owner@example.com",
+          ZHIPU_API_KEY: "",
         },
       },
     }),

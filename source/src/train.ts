@@ -84,3 +84,86 @@ export function lastSession(log: Record<string, readonly Lift[] | undefined>, be
 export function copySession(lifts: readonly Lift[], now = Date.now()): Lift[] {
   return lifts.map((lift, index) => ({ ...lift, id: now + index }));
 }
+
+export type TrainDraft = { name: string; kg: number; reps: number; sets: number; part: TrainPart };
+
+const EXERCISE_RE = /(杠铃卧推|哑铃卧推|上斜哑铃卧推|上斜卧推|杠铃深蹲|深蹲|罗马尼亚硬拉|传统硬拉|硬拉|杠铃划船|哑铃划船|坐姿划船|杠铃肩推|哑铃侧平举|侧平举|双杠臂屈伸|臂屈伸|绳索夹胸|夹胸|引体向上|高位下拉|杠铃弯举|弯举|面拉|腿举|保加利亚分腿蹲|分腿蹲|腿屈伸|腿弯举|站姿提踵|提踵|卧推|划船|肩推|飞鸟|推举|楼梯机|跑步|椭圆机|椭圆|单车)/g;
+
+function partOf(name: string): TrainPart {
+  if (/楼梯|跑步|椭圆|单车/.test(name)) return "cardio";
+  const hit = EXERCISES.find((item) => item.name === name || name.includes(item.name) || item.name.includes(name));
+  if (hit) return hit.part;
+  if (/卧推|肩推|侧平举|臂屈伸|夹胸|飞鸟|推举/.test(name)) return "push";
+  if (/引体|划船|下拉|弯举|面拉/.test(name)) return "pull";
+  if (/深蹲|硬拉|腿举|腿屈|腿弯|提踵|分腿蹲/.test(name)) return "legs";
+  return "custom";
+}
+
+function num(raw: string): number {
+  const n = parseFloat(raw);
+  return n > 0 ? n : 0;
+}
+
+function draftFromSlice(name: string, slice: string): TrainDraft | null {
+  const cardio = /楼梯|跑步|椭圆|单车/.test(name);
+  const weight = slice.match(/(\d+(?:\.\d+)?)\s*(?:kg|公斤|千克)/i);
+  const resist = slice.match(/阻力\s*(\d+(?:\.\d+)?)/);
+  const grouped = slice.match(/(\d+)\s*组\s*[×xX*]\s*(\d+)\s*(?:次|个)?/);
+  const grouped2 = slice.match(/(\d+)\s*组\s*(\d+)\s*(?:次|个)/);
+  const cross = slice.match(/(\d+)\s*[×xX*]\s*(\d+)\s*(?:次|个)?/);
+  const minutes = slice.match(/(\d+)\s*分钟/);
+  const repsOnly = slice.match(/(\d+)\s*(?:个|次)/);
+  if (cardio) {
+    const mins = minutes ? num(minutes[1]) : 0;
+    if (!mins) return null;
+    return { name: name.slice(0, 24), kg: resist ? num(resist[1]) : (weight ? num(weight[1]) : 0), reps: Math.round(mins), sets: 1, part: "cardio" };
+  }
+  let sets = 1;
+  let reps = 0;
+  if (grouped) { sets = Math.round(num(grouped[1])); reps = Math.round(num(grouped[2])); }
+  else if (grouped2) { sets = Math.round(num(grouped2[1])); reps = Math.round(num(grouped2[2])); }
+  else if (cross && !weight) { sets = Math.round(num(cross[1])); reps = Math.round(num(cross[2])); }
+  else if (cross && weight && cross.index !== weight.index) { sets = Math.round(num(cross[1])); reps = Math.round(num(cross[2])); }
+  else if (repsOnly) reps = Math.round(num(repsOnly[1]));
+  const kg = weight ? num(weight[1]) : 0;
+  if (!(reps > 0) && !(kg > 0)) return null;
+  if (!(reps > 0)) reps = 1;
+  return { name: name.slice(0, 24), kg, reps, sets: Math.max(1, sets), part: partOf(name) };
+}
+
+/** 训练描述解析成现有 Lift 字段。问句返回 ask，像训练但缺数字返回 need，食物句子返回 null。 */
+export function parseTrainUtterance(text: string): { kind: "log"; lifts: TrainDraft[] } | { kind: "ask" } | { kind: "need" } | null {
+  const raw = text.trim();
+  if (!raw) return null;
+  const hasExercise = new RegExp(EXERCISE_RE.source).test(raw);
+  const foodish = /吃了|米饭|鸡胸|鸡蛋|牛奶|早餐|午餐|晚餐|加餐|kcal|千卡|热量|蛋白质/.test(raw);
+  if (!hasExercise && foodish) return null;
+  if (!hasExercise && !/训练|练了|组|分钟/.test(raw)) return null;
+  const asking = /[吗？?]|怎么|如何|为什么|怎么样|能不能|好不好|区别|建议|教学/.test(raw);
+  if (asking && !/组|分钟|个/.test(raw)) return hasExercise || /训练|练了/.test(raw) ? { kind: "ask" } : null;
+  const flags = raw.matchAll(new RegExp(EXERCISE_RE.source, "g"));
+  const hits = [...flags];
+  const lifts: TrainDraft[] = [];
+  hits.forEach((hit, index) => {
+    const start = hit.index ?? 0;
+    const end = index + 1 < hits.length ? (hits[index + 1].index ?? raw.length) : raw.length;
+    const slice = raw.slice(start, end);
+    const draft = draftFromSlice(hit[1], slice);
+    if (draft) lifts.push(draft);
+  });
+  if (lifts.length) return { kind: "log", lifts };
+  if (asking) return { kind: "ask" };
+  if (hasExercise || /训练|练了/.test(raw)) return { kind: "need" };
+  return null;
+}
+
+export function formatTrainReply(lifts: readonly TrainDraft[]): string {
+  return lifts.map((lift) => {
+    if (lift.part === "cardio") {
+      const load = lift.kg > 0 ? `阻力${lift.kg} ` : "";
+      return `${lift.name} ${load}${lift.reps}分钟`.replace(/\s+/g, " ").trim();
+    }
+    if (lift.kg > 0) return `${lift.name} ${lift.kg}kg × ${lift.reps}次 × ${lift.sets}组`;
+    return `${lift.name} ${lift.reps}次 × ${lift.sets}组`;
+  }).join("，");
+}
