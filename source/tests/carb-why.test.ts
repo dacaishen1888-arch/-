@@ -25,12 +25,12 @@ describe("carb reassurance copy", () => {
     const tg = calcTargets(pr, true);
     expect(tg.pMin).toBe(150);
     expect(tg.pMax).toBe(170);
-    expect(tg.pRef).toBe(174);
+    expect(tg.pRef).toBe(calcTargets(PROFILE_DEFAULT, true).pRef);
     expect(tg.cRef).toBe(180);
-    expect(tg.cMin).toBe(220);
+    expect(tg.cMin).toBe(calcTargets(PROFILE_DEFAULT, true).cMin);
     expect(tg.f).toBe(40);
     const text = carbWhy(tg, true).join("\n");
-    expect(text).toContain("蛋白174g×4 + 碳水180g×4 + 脂肪40g×9");
+    expect(text).toContain(`蛋白${tg.pRef}g×4 + 碳水180g×4 + 脂肪40g×9`);
     expect(text).toContain("150–170g");
     expect(text).not.toContain("蛋白165g");
   });
@@ -73,21 +73,21 @@ describe("compact today chips and the hold-to-read tip", () => {
   const idle: HoldState = { phase: "idle", open: false };
   it("shortens each macro to a chip such as 还差75g and 还可吃715", () => {
     const a = todayAnalysis({ k: 1400, p: 90, c: train.c - 75, f: 20 }, train, true, 12);
-    expect(train.pMin).toBe(160);
-    expect(train.pMax).toBe(175);
-    expect(train.f).toBe(51);
-    expect(a.lines.map((l) => l.chip)).toEqual(["还可吃715", `还差${train.pMin - 90}g`, "还差75g", `还可吃${train.f - 20}g`]);
+    expect(train.pMin).toBe(calcTargets(PROFILE_DEFAULT, true).pMin);
+    expect(train.pMax).toBeGreaterThan(train.pMin);
+    expect(train.f).toBeGreaterThanOrEqual(35);
+    expect(a.lines.map((l) => l.chip)).toEqual([`还可吃${train.kcal - 1400}`, `还差${train.pMin - 90}g`, "还差75g", `还可吃${train.f - 20}g`]);
     expect(a.lines.find((l) => l.name === "蛋白")).toMatchObject({ tone: "must", text: `蛋白还差 ${train.pMin - 90}g 到下限` });
     expect(a.lines.find((l) => l.name === "碳水")).toMatchObject({ tone: "must", text: `碳水还差 75g 到最低` });
-    const carbIn = todayAnalysis({ k: 1400, p: 160, c: 230, f: 20 }, train, true, 12).lines.find((l) => l.name === "碳水");
+    const carbIn = todayAnalysis({ k: 1400, p: train.pMin, c: train.cMin + 10, f: 20 }, train, true, 12).lines.find((l) => l.name === "碳水");
     expect(carbIn).toMatchObject({ tone: "done", chip: "已吃够" });
-    const carbHigh = todayAnalysis({ k: 1400, p: 160, c: 250, f: 20 }, train, true, 12).lines.find((l) => l.name === "碳水");
+    const carbHigh = todayAnalysis({ k: 1400, p: train.pMin, c: train.cMax + 10, f: 20 }, train, true, 12).lines.find((l) => l.name === "碳水");
     expect(carbHigh).toMatchObject({ tone: "near", chip: "略超10g" });
-    const restLow = todayAnalysis({ k: 1000, p: 160, c: 90, f: 20 }, rest, false, 12).lines.find((l) => l.name === "碳水");
+    const restLow = todayAnalysis({ k: 1000, p: rest.pMin, c: rest.cMin - 10, f: 20 }, rest, false, 12).lines.find((l) => l.name === "碳水");
     expect(restLow).toMatchObject({ tone: "must", text: "碳水还差 10g 到最低" });
-    const inside = todayAnalysis({ k: 1400, p: 168, c: train.c, f: 20 }, train, true, 12).lines.find((l) => l.name === "蛋白");
+    const inside = todayAnalysis({ k: 1400, p: train.pMin + 8, c: train.c, f: 20 }, train, true, 12).lines.find((l) => l.name === "蛋白");
     expect(inside).toMatchObject({ tone: "done", chip: "已吃够" });
-    const high = todayAnalysis({ k: 1400, p: 180, c: train.c, f: 20 }, train, true, 12).lines.find((l) => l.name === "蛋白");
+    const high = todayAnalysis({ k: 1400, p: train.pMax + 5, c: train.c, f: 20 }, train, true, 12).lines.find((l) => l.name === "蛋白");
     expect(high).toMatchObject({ tone: "near", chip: "略超5g" });
   });
   it("opens on a 400ms hold and closes when the finger lifts", () => {

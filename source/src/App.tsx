@@ -2318,6 +2318,7 @@ export default function App() {
           <Select label="训练日活动系数（用来估算缺口）" options={[{ value: "1.45", label: "1.45 久坐办公+训练" }, { value: "1.6", label: "1.6 训练+日常6-8k步" }, { value: "1.75", label: "1.75 训练+体力活/1万步+" }]} value={profile.act} onChange={setP("act")} />
         </Grid>
         <Text>{`周一到周五训练日高碳，周六有氧日中碳，周日休息日低碳。周平均每日缺口约 ${weeklyDeficit(profile)} kcal。某一天可以在今日页改类型，不会改掉下面已经填过的数字。`}</Text>
+        <p className="ct-note" data-testid="lbm-note">{tgT.lean ? `瘦体重 ${tgT.lbm} kg。默认目标按瘦体重碳循环计算：蛋白 2.3–2.6 g/kg，训练日高碳 / 有氧日中碳 / 休息日低碳。` : "填体脂率后可按瘦体重精准计算。"}</p>
         <Table columns={["", "热量", "蛋白", "碳水", "脂肪"]} rows={[
           ["训练日·高碳", `${tgT.kcal}`, `${proteinBand(tgT.pMin, tgT.pMax)}g`, `${proteinBand(tgT.cMin, tgT.cMax)}g`, `${tgT.f}g`],
           ["有氧日·中碳", `${tgC.kcal}`, `${proteinBand(tgC.pMin, tgC.pMax)}g`, `${proteinBand(tgC.cMin, tgC.cMax)}g`, `${tgC.f}g`],

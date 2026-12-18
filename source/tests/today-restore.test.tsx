@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import App from "../src/App";
+import { calcTargets, PROFILE_DEFAULT } from "../src/logic";
 
 describe("today ring and log", () => {
   afterEach(() => cleanup());
@@ -27,7 +28,7 @@ describe("today ring and log", () => {
     expect(ring.textContent).toContain("碳");
     expect(ring.textContent).toContain("脂");
     expect(ring.textContent).toContain("还可以吃");
-    expect(screen.getByTestId("left").textContent).toBe("1883");
+    expect(screen.getByTestId("left").textContent).toBe(String(calcTargets(PROFILE_DEFAULT, "train").kcal - 232));
     const meal = document.querySelector("[data-meal='午餐']");
     expect(meal?.textContent).toContain("米饭(蒸)(均值)");
     expect(meal?.textContent).toContain("200g");

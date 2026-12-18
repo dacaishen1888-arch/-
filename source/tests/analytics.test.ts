@@ -177,40 +177,57 @@ describe("carb cycle from the 2026-11-11 measurement", () => {
     expect(katch.bmr).toBeCloseTo(370 + 21.6 * 80.1 * (1 - 0.177), 5);
     expect(bmrOf({ ...pr, bmr: "", bf: "" }).source).toBe("mifflin");
   });
-  it("lands near the high-carb training day and low-carb rest day", () => {
+  it("scales protein and carbs from lean mass, and falls back to body weight without body fat", () => {
+    const lbm = 80.1 * (1 - 17.7 / 100);
     const t = calcTargets(pr, true);
+    const cardio = calcTargets(pr, "cardio");
     const r = calcTargets(pr, false);
     expect(t.lbm).toBe(65.9);
-    expect(t.pMin).toBe(160);
-    expect(t.pMax).toBe(175);
-    expect(t.pRef).toBe(174);
-    expect(t.p).toBe(160);
-    expect(t.cMin).toBe(220);
-    expect(t.cMax).toBe(240);
-    expect(t.cRef).toBe(240);
-    expect(t.c).toBe(220);
-    expect(t.f).toBe(51);
-    expect(t.kcal).toBe(4 * 174 + 4 * 240 + 9 * 51);
-    expect(t.kcal).toBe(2115);
-    expect(r.pMin).toBe(160);
-    expect(r.pMax).toBe(175);
-    expect(r.cMin).toBe(100);
-    expect(r.cMax).toBe(120);
-    expect(r.c).toBe(100);
-    expect(r.f).toBe(61);
-    expect(r.kcal).toBe(1725);
-    expect(r.kcal).toBeGreaterThan(1700);
-    expect(r.kcal).toBeLessThan(1800);
-    expect(t.kcal).toBeGreaterThan(r.kcal);
+    expect(t.lean).toBe(true);
+    expect(t.pMin).toBe(r0(lbm * 2.3));
+    expect(t.pMax).toBe(r0(lbm * 2.6));
+    expect(t.pRef).toBe(r0(lbm * 2.45));
+    expect(t.cMin).toBe(r0(lbm * 3.3));
+    expect(t.cMax).toBe(r0(lbm * 3.6));
+    expect(t.cRef).toBe(r0(lbm * 3.45));
+    expect(t.f).toBe(Math.max(35, r0(lbm * 0.78)));
+    expect(cardio.cRef).toBe(r0(lbm * 2.25));
+    expect(cardio.f).toBe(Math.max(35, r0(lbm * 0.88)));
+    expect(r.cRef).toBe(r0(lbm * 1.65));
+    expect(r.f).toBe(Math.max(35, r0(lbm * 0.92)));
+    expect(t.kcal).toBe(r0(t.pRef * 4 + t.cRef * 4 + t.f * 9));
+    expect(cardio.kcal).toBe(r0(cardio.pRef * 4 + cardio.cRef * 4 + cardio.f * 9));
+    expect(r.kcal).toBe(r0(r.pRef * 4 + r.cRef * 4 + r.f * 9));
+    expect(t.kcal).toBeGreaterThan(cardio.kcal);
+    expect(cardio.kcal).toBeGreaterThan(r.kcal);
+    const heavierFat = calcTargets({ ...pr, bf: "30" }, true);
+    const leaner = calcTargets({ ...pr, bf: "15" }, true);
+    expect(leaner.lbm).toBeGreaterThan(heavierFat.lbm);
+    expect(leaner.pMin).toBeGreaterThan(heavierFat.pMin + 20);
+    expect(leaner.cRef).toBeGreaterThan(heavierFat.cRef + 20);
+    const plain = calcTargets({ ...pr, bf: "" }, true);
+    const weight = 80.1;
+    expect(plain.lean).toBe(false);
+    expect(plain.pMin).toBe(r0(weight * 1.8));
+    expect(plain.pMax).toBe(r0(weight * 2.1));
+    expect(plain.pRef).toBe(r0(weight * 1.95));
+    expect(plain.cMin).toBe(r0(weight * 2.6));
+    expect(plain.cRef).toBe(r0(weight * 2.75));
+    expect(plain.cMax).toBe(r0(weight * 2.9));
+    expect(plain.f).toBe(Math.max(35, r0(weight * 0.64)));
+    expect(calcTargets({ ...pr, bf: "" }, "cardio").cRef).toBe(r0(weight * 1.85));
+    expect(calcTargets({ ...pr, bf: "" }, false).cRef).toBe(r0(weight * 1.35));
     expect(weeklyDeficit(pr)).toBeGreaterThan(0);
   });
   it("lets a manual override replace one macro and keeps Friday on the training target", () => {
+    const base = calcTargets(pr, true);
     const t = calcTargets({ ...pr, pLo: "170", pHi: "180" }, true);
     expect(t.pMin).toBe(170);
     expect(t.pMax).toBe(180);
-    expect(t.cMin).toBe(220);
-    expect(t.cRef).toBe(240);
-    expect(t.kcal).toBe(2115);
+    expect(t.cMin).toBe(base.cMin);
+    expect(t.cRef).toBe(base.cRef);
+    expect(t.pRef).toBe(base.pRef);
+    expect(t.kcal).toBe(base.kcal);
     expect(calcTargets({ ...pr, tk: "2200" }, true).kcal).toBe(2200);
     const w = analyzeWindow({ "2026-11-06": [{ id: 1, meal: "午餐", name: "a", grams: 100, k: 2000, p: 150, c: 200, f: 50 }] }, "2026-11-08", pr);
     const fri = w.days.find((d) => d.date === "2026-11-06")!;
@@ -240,7 +257,7 @@ describe("v35 protein migration", () => {
     expect(custom.tf).toBe("40");
     expect(custom.rf).toBe("70");
     expect(migrateProteinTargets(PROFILE_DEFAULT)).toEqual(PROFILE_DEFAULT);
-    expect(calcTargets(next, true)).toMatchObject({ pMin: 160, pMax: 175, cMin: 220, cRef: 200, f: 51 });
+    expect(calcTargets(next, true)).toMatchObject({ pMin: calcTargets(PROFILE_DEFAULT, true).pMin, pMax: calcTargets(PROFILE_DEFAULT, true).pMax, cRef: 200, f: 51 });
     expect(calcTargets(custom, true)).toMatchObject({ pMin: 170, pMax: 180, f: 40 });
   });
 });
@@ -270,13 +287,13 @@ describe("carb-cycle analytics", () => {
     expect(by("2026-11-08").status).toBe("未记录");
     expect(w.proteinDays).toBe(3);
     expect(w.proteinReached).toBe(2);
-    expect(by("2026-11-06").targetPMin).toBe(160);
-    expect(by("2026-11-06").targetPMax).toBe(175);
-    expect(by("2026-11-07").targetPMin).toBe(160);
+    expect(by("2026-11-06").targetPMin).toBe(train.pMin);
+    expect(by("2026-11-06").targetPMax).toBe(train.pMax);
+    expect(by("2026-11-07").targetPMin).toBe(cardio.pMin);
     const band = analyzeWindow({
-      "2026-11-06": [food(4, 1000, 159, 100, 20)],
-      "2026-11-07": [food(5, 1000, 160, 80, 20)],
-      "2026-11-08": [food(6, 1000, 180, 80, 20)],
+      "2026-11-06": [food(4, 1000, train.pMin - 1, 100, 20)],
+      "2026-11-07": [food(5, 1000, cardio.pMin, 80, 20)],
+      "2026-11-08": [food(6, 1000, rest.pMax + 5, 80, 20)],
     }, "2026-11-08", pr);
     expect(band.proteinDays).toBe(3);
     expect(band.proteinReached).toBe(2);
@@ -437,46 +454,48 @@ describe("v46 whey scoop migration", () => {
 describe("December day types", () => {
   const pr = PROFILE_DEFAULT;
   const food = (id: number, k: number, p: number, c: number, f: number): Entry => ({ id, meal: "午餐", name: "a", grams: 100, k, p, c, f });
-  it("keeps Mon–Fri at 2115, Saturday near 1880, and Sunday at 1725, with protein enough at 160", () => {
+  it("keeps Mon–Fri on the training target, Saturday on cardio, and Sunday on rest", () => {
     const train = calcTargets(pr, "train");
     const cardio = calcTargets(pr, "cardio");
     const rest = calcTargets(pr, "rest");
-    expect(train).toMatchObject({ kcal: 2115, pMin: 160, pMax: 175, cMin: 220, cMax: 240, c: 220, f: 51 });
-    expect(cardio).toMatchObject({ kcal: 1880, pMin: 160, pMax: 175, cMin: 140, cMax: 160, c: 140, cRef: 160, f: 58 });
-    expect(rest).toMatchObject({ kcal: 1725, pMin: 160, pMax: 175, cMin: 100, cMax: 120, c: 100, f: 61 });
-    expect(calcTargets(pr, true).kcal).toBe(2115);
-    expect(calcTargets(pr, false).kcal).toBe(1725);
+    expect(train.kcal).toBe(r0(train.pRef * 4 + train.cRef * 4 + train.f * 9));
+    expect(cardio.pMin).toBe(train.pMin);
+    expect(rest.pMin).toBe(train.pMin);
+    expect(train.cRef).toBeGreaterThan(cardio.cRef);
+    expect(cardio.cRef).toBeGreaterThan(rest.cRef);
+    expect(calcTargets(pr, true).kcal).toBe(train.kcal);
+    expect(calcTargets(pr, false).kcal).toBe(rest.kcal);
     const week = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"];
     expect(week.map(dayKindOf)).toEqual(["train", "train", "train", "train", "train", "cardio", "rest"]);
     expect(dayKindOf("2026-12-02")).toBe("train");
-    const wed = analyzeDates({ "2026-12-02": [food(1, 2115, 160, 220, 51)] }, ["2026-12-02"], pr).days[0];
+    const wed = analyzeDates({ "2026-12-02": [food(1, train.kcal, train.pMin, train.cMin, train.f)] }, ["2026-12-02"], pr).days[0];
     expect(wed.kind).toBe("train");
-    expect(wed.targetK).toBe(2115);
-    expect(wed.targetCMax).toBe(240);
-    const hit = todayAnalysis({ k: 1500, p: 160, c: 140, f: 40 }, cardio, "cardio");
+    expect(wed.targetK).toBe(train.kcal);
+    expect(wed.targetCMax).toBe(train.cMax);
+    const hit = todayAnalysis({ k: 1500, p: cardio.pMin, c: cardio.cMin, f: 40 }, cardio, "cardio");
     expect(hit.lines.find((l) => l.name === "蛋白")).toMatchObject({ tone: "done", chip: "已吃够" });
     expect(hit.lines.find((l) => l.name === "碳水")).toMatchObject({ tone: "done" });
-    const stretch = todayAnalysis({ k: 1500, p: 170, c: 140, f: 40 }, cardio, "cardio");
+    const stretch = todayAnalysis({ k: 1500, p: cardio.pMax, c: cardio.cMin, f: 40 }, cardio, "cardio");
     expect(stretch.lines.find((l) => l.name === "蛋白")?.tone).toBe("done");
-    const short = todayAnalysis({ k: 1500, p: 159, c: 139, f: 40 }, cardio, "cardio");
+    const short = todayAnalysis({ k: 1500, p: cardio.pMin - 1, c: cardio.cMin - 1, f: 40 }, cardio, "cardio");
     expect(short.lines.find((l) => l.name === "蛋白")?.text).toContain("还差 1g");
     expect(short.lines.find((l) => l.name === "碳水")?.text).toContain("还差 1g");
   });
   it("lets one day be overridden and keeps a customized setting", () => {
     const custom: Profile = { ...pr, tk: "2200", tf: "40", pLo: "168", mk: "1900", mf: "55" };
-    expect(calcTargets(custom, "train")).toMatchObject({ kcal: 2200, f: 40, pMin: 168, cMin: 220 });
-    expect(calcTargets(custom, "cardio")).toMatchObject({ kcal: 1900, f: 55, cMin: 140, cMax: 160 });
-    expect(calcTargets(custom, "rest").kcal).toBe(1725);
+    expect(calcTargets(custom, "train")).toMatchObject({ kcal: 2200, f: 40, pMin: 168, cMin: calcTargets(pr, "train").cMin });
+    expect(calcTargets(custom, "cardio")).toMatchObject({ kcal: 1900, f: 55, cMin: calcTargets(pr, "cardio").cMin, cMax: calcTargets(pr, "cardio").cMax });
+    expect(calcTargets(custom, "rest").kcal).toBe(calcTargets(pr, "rest").kcal);
     const kinds = { "2026-12-05": "rest", "2026-12-07": "cardio" };
     expect(resolveDayKind("2026-12-05", kinds)).toBe("rest");
     expect(resolveDayKind("2026-12-06", kinds)).toBe("rest");
     expect(resolveDayKind("2026-12-07", kinds)).toBe("cardio");
     const w = analyzeDates({
-      "2026-12-05": [food(1, 1725, 160, 100, 61)],
-      "2026-12-07": [food(2, 1880, 160, 140, 58)],
+      "2026-12-05": [food(1, calcTargets(pr, "rest").kcal, calcTargets(pr, "rest").pMin, calcTargets(pr, "rest").cMin, calcTargets(pr, "rest").f)],
+      "2026-12-07": [food(2, calcTargets(pr, "cardio").kcal, calcTargets(pr, "cardio").pMin, calcTargets(pr, "cardio").cMin, calcTargets(pr, "cardio").f)],
     }, ["2026-12-05", "2026-12-07"], pr, undefined, kinds);
-    expect(w.days[0]).toMatchObject({ kind: "rest", targetK: 1725, targetC: 100 });
-    expect(w.days[1]).toMatchObject({ kind: "cardio", targetK: 1880, targetC: 140 });
+    expect(w.days[0]).toMatchObject({ kind: "rest", targetK: calcTargets(pr, "rest").kcal, targetC: calcTargets(pr, "rest").c });
+    expect(w.days[1]).toMatchObject({ kind: "cardio", targetK: calcTargets(pr, "cardio").kcal, targetC: calcTargets(pr, "cardio").c });
     const saved = analyzeDates({ "2026-12-05": [food(3, 2000, 160, 140, 58)] }, ["2026-12-05"], pr, { "2026-12-05": { kcal: 2000, p: 150, c: 130, f: 70 } }, kinds);
     expect(saved.days[0]).toMatchObject({ targetSource: "saved", targetK: 2000, targetPMin: 150, targetCMin: 130, targetF: 70, kind: "rest" });
   });
