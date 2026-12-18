@@ -18,6 +18,7 @@ import { applyProposal, inferTdee, parseAdaptUndo, parseGoalPace, proposeWeek, t
 import { cycleCaption, leanMass, parseCarbRules, partLabel, tierOf, PARTS, type CarbRules, type CarbTier, type TrainPart } from "./logic";
 import { parseLifts, type Lift, type TrainDraft } from "./train";
 import { TrainPanel } from "./trainUi";
+import { AvatarCropDialog } from "./avatarCropUi";
 import { chainFoods } from "./chainFoods";
 import { HIT_RULE, adherenceStreak, weekSummary } from "./habit";
 
@@ -1322,6 +1323,8 @@ export default function App() {
   const [carbRules, setCarbRules] = useState<CarbRules>(() => parseCarbRules(load("fl_carb_rules", null)));
   const [lifts, setLifts] = useState<Record<string, Lift[]>>(() => parseLifts(load("fl_lifts", {})));
   const [shot, setShot] = useState<{ url: string; name: string } | null>(null);
+  const avatarFileRef = useRef<HTMLInputElement>(null);
+  const [cropFile, setCropFile] = useState<File | null>(null);
   const [plan, setPlan] = useState<string>("train");
   const [tab, setTab] = useState<string>("log");
   const [prevTab, setPrevTab] = useState<string>("log");
@@ -1904,11 +1907,16 @@ export default function App() {
   const shareWeek = () => shareNode(document.querySelector("[data-week-card]"), `${summary.monday} 这一周 · 我的卡路里`, `我的卡路里-周总结-${summary.monday}.png`);
   const shareIcon = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12" /><path d="M7 8l5-5 5 5" /><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" /></svg>;
   const openAi = () => { setTab("mine"); window.setTimeout(() => document.getElementById("ai-service")?.scrollIntoView({ block: "start" }), 30); };
+  const resetAvatarInput = () => { const input = avatarFileRef.current; if (input) input.value = ""; };
+  const onAvatarPick = (ev: ChangeEvent<HTMLInputElement>) => { const file = ev.target.files?.[0]; if (!file) return; setCropFile(file); };
+  const cancelAvatarCrop = () => { setCropFile(null); resetAvatarInput(); };
+  const reselectAvatar = () => { resetAvatarInput(); avatarFileRef.current?.click(); };
+  const useAvatar = (dataUrl: string) => { setProfile((p: Profile) => ({ ...p, avatar: dataUrl })); setCropFile(null); resetAvatarInput(); };
   const whoName = (profile.nick || "").trim() || (syncStatus.email ? syncStatus.email.split("@")[0] : "") || "本机";
   const whoMark = (whoName.slice(0, 1) || "我").toUpperCase();
   if (requireLogin() && !syncStatus.loggedIn && !localOnly) return <LoginScreen onLocal={() => { try { sessionStorage.setItem("ct_local_only", "1"); } catch { /* ignore */ } setLocalOnly(true); }} />;
   return (
-    <Page action={<span style={{ display: "flex", gap: 8, alignItems: "center" }}><SyncDot />{(tab === "log" || tab === "trend" || tab === "train") && <button type="button" className="ct-gear" data-share-hide="1" aria-label="分享长图" onClick={shareShot}>{shareIcon}</button>}<button type="button" className="ct-who" aria-label={`账号 ${whoName}`} onClick={() => { setTab("mine"); window.scrollTo(0, 0); }}>{profile.avatar ? <img className="ct-ava" src={profile.avatar} alt="" /> : <span className="ct-ava">{whoMark}</span>}<span>{whoName}</span></button></span>} title={tab === "log" ? "今日" : tab === "train" ? "训练" : tab === "trend" ? "数据" : tab === "add" ? "添加" : "我的"} summary=" " width="column" lang="zh-Hans">
+    <Page action={<span style={{ display: "flex", gap: 8, alignItems: "center" }}><SyncDot />{(tab === "log" || tab === "trend" || tab === "train") && <button type="button" className="ct-gear" data-share-hide="1" aria-label="分享长图" onClick={shareShot}>{shareIcon}</button>}<button type="button" className="ct-who" aria-label={`账号 ${whoName}`} onClick={() => { setTab("mine"); window.scrollTo(0, 0); }}>{profile.avatar ? <img className="ct-ava" src={profile.avatar} alt="" style={{ objectFit: "cover" }} /> : <span className="ct-ava">{whoMark}</span>}<span>{whoName}</span></button></span>} title={tab === "log" ? "今日" : tab === "train" ? "训练" : tab === "trend" ? "数据" : tab === "add" ? "添加" : "我的"} summary=" " width="column" lang="zh-Hans">
       <style>{CSS}</style>
       <div className="ct-stack">
       {tab === "log" && <p className="ct-hsub" style={{ marginTop: -4 }}>{`${date} · ${typeText}${dayKinds[date] ? " · 手动" : ""}`}</p>}
@@ -2282,7 +2290,7 @@ export default function App() {
       <Fragment>
       {tab === "mine" && <Section heading="个人资料">
         <div className="ct-profile">
-          <label className="ct-ava-lg">{profile.avatar ? <img src={profile.avatar} alt="" /> : <span>{whoMark}</span>}<input type="file" accept="image/*" aria-label="头像" onChange={(ev: ChangeEvent<HTMLInputElement>) => { const file = ev.target.files?.[0]; ev.target.value = ""; if (!file) return; const url = URL.createObjectURL(file); const img = new Image(); img.onload = () => { const c = document.createElement("canvas"); c.width = 96; c.height = 96; c.getContext("2d")!.drawImage(img, 0, 0, 96, 96); setP("avatar")(c.toDataURL("image/jpeg", 0.8)); URL.revokeObjectURL(url); }; img.src = url; }} /></label>
+          <label className="ct-ava-lg">{profile.avatar ? <img src={profile.avatar} alt="" style={{ objectFit: "cover" }} /> : <span>{whoMark}</span>}<input id="ct-avatar-file" ref={avatarFileRef} type="file" accept="image/*" aria-label="头像" onChange={onAvatarPick} /></label>
           <NI label="昵称" value={profile.nick || ""} onChange={setP("nick")} placeholder="怎么称呼你" />
         </div>
       </Section>}
@@ -2399,6 +2407,7 @@ export default function App() {
       {aiFloat && createPortal(<button type="button" className={`ct-ai-fab${aiOpen ? " is-open" : ""}`} data-testid="ai-fab" aria-label={aiOpen ? "关闭 AI 对话" : "打开 AI 对话"} onClick={() => setAiOpen((open) => !open)}>{aiOpen ? <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" stroke="#f6e7c1" strokeWidth="2.2" strokeLinecap="round" /></svg> : <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="ctFabSpark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#fff6ea" /><stop offset="0.48" stopColor="#e3b34c" /><stop offset="1" stopColor="#d4376c" /></linearGradient></defs><circle cx="16" cy="16" r="11" fill="none" stroke="url(#ctFabSpark)" strokeWidth="1.5" /><path fill="url(#ctFabSpark)" d="M16 5.2l1.7 6.5 6.6 1.6-6.6 1.7L16 22.4l-1.7-7.4-6.6-1.7 6.6-1.6z" /><circle cx="16" cy="13.3" r="1.3" fill="#fffaf2" /></svg>}</button>, document.body)}
       {aiOpen && createPortal(<button type="button" className="ct-ai-mask" data-testid="ai-mask" aria-label="关闭 AI 对话" onClick={() => setAiOpen(false)} />, document.body)}
       {createPortal(<div className={aiOpen ? "ct-ai-panel" : "ct-ai-park"} data-testid="ai-panel" data-open={aiOpen ? "1" : "0"} aria-hidden={aiOpen ? undefined : true}><div className="ct-ai-frame"><AiChat panel direct slim foods={FOODS} date={date} meal={meal} today={today} setDate={setDate} setMeal={pickMeal} flash={flash} onClose={() => setAiOpen(false)} onNeedQwen={() => { setAiOpen(true); }} onRemember={(fs: Food[]) => rememberFoods(fs)} onCommit={(items, when) => { const es = entriesFromPending(items, meal).map((e) => ({ ...e, id: 0 })); rememberFoods(items.map(pendingToFood)); return cloneTo(es, when, false); }} onReplace={replaceFood} onUndoFood={undoFoodIds} onTrain={addLifts} onUndoTrain={undoLifts} /></div></div>, document.body)}
+      {cropFile && tab === "mine" && <AvatarCropDialog file={cropFile} onCancel={cancelAvatarCrop} onReselect={reselectAvatar} onUse={useAvatar} />}
       {createPortal(<nav className="ct-tabbar">
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 56px 1fr 1fr", gap: 2, width: "100%", alignItems: "center" }}>
           {([{ v: "log", l: "今日", kind: "today" }, { v: "train", l: "训练", kind: "train" }] as const).map((t) => <button key={t.v} type="button" className={`ct-tab${tab === t.v ? " on" : ""}`} aria-label={t.l} aria-current={tab === t.v ? "page" : undefined} onClick={() => { setTab(t.v); window.scrollTo(0, 0); }}><span className="ct-tab-i"><TabMark kind={t.kind} on={tab === t.v} /></span><span>{t.l}</span></button>)}
@@ -2473,9 +2482,9 @@ button:active,.ct-row:active{transform:scale(.97);opacity:.85}
 .ct-who{display:flex;align-items:center;gap:6px;min-height:36px;padding:2px 8px 2px 2px;border:none;border-radius:999px;background:rgba(255,255,255,.06);color:#f6e7c1;font-size:13px;cursor:pointer}
 .ct-ava,.ct-who img{width:32px;height:32px;border-radius:16px;object-fit:cover;display:inline-flex;align-items:center;justify-content:center;background:linear-gradient(145deg,#e85a86,#7a1d45);color:#fff;font-weight:700}
 .ct-profile{display:flex;align-items:center;gap:12px}
-.ct-ava-lg{position:relative;width:72px;height:72px;border-radius:36px;overflow:hidden;background:#24161c;display:flex;align-items:center;justify-content:center;color:#f6e7c1;font-size:28px;font-weight:700}
-.ct-ava-lg img{width:100%;height:100%;object-fit:cover}
-.ct-ava-lg input{position:absolute;inset:0;opacity:0}
+.ct-ava-lg{position:relative;flex:none;width:72px;height:72px;min-width:72px;min-height:72px;border-radius:36px;overflow:hidden;background:#24161c;display:flex;align-items:center;justify-content:center;color:#f6e7c1;font-size:28px;font-weight:700}
+.ct-ava-lg img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.ct-ava-lg input{position:absolute;inset:0;opacity:0;font-size:16px}
 .ct-calbar{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .ct-calbar b{flex:1}
 .ct-calhead,.ct-cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
