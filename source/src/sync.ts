@@ -203,12 +203,22 @@ export function mergeCells(local: readonly Queued[], remote: readonly Queued[]):
 }
 
 /** 首次同步/未与云端对过账的整包资料：云端已有时以云端为准，本机独有的仍保留上传。 */
-function mergeWithRemotePriority(local: readonly Queued[], remote: readonly Queued[], remoteWins: (key: string, item: Queued) => boolean): Queued[] {
+export function isEmptyDocValue(value: string | null): boolean {
+  if (value == null) return true;
+  const parsed = parseJson(value);
+  if (Array.isArray(parsed)) return parsed.length === 0;
+  if (parsed && typeof parsed === "object") return Object.keys(parsed).length === 0;
+  return false;
+}
+
+export function mergeWithRemotePriority(local: readonly Queued[], remote: readonly Queued[], remoteWins: (key: string, item: Queued) => boolean): Queued[] {
   const map = new Map<string, Queued>();
   for (const item of remote) map.set(item.key, { ...item });
   for (const item of local) {
     const current = map.get(item.key);
     if (!current) { map.set(item.key, { ...item }); continue; }
+    // 本机整包是空的（{} / []）、云端有内容时，空包永远不盖云端，防止常规等整包资料被空默认值冲掉。
+    if ((DOC_KEYS as readonly string[]).includes(item.key) && !item.deleted && isEmptyDocValue(item.value) && !current.deleted && !isEmptyDocValue(current.value)) continue;
     if (remoteWins(item.key, item)) continue;
     if (item.updatedAt >= current.updatedAt) map.set(item.key, { ...item });
   }
