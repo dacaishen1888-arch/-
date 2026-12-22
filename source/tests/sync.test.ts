@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { API_BASE, EXPLICIT_DEL_KEY, SEP, canonicalTop, createSyncEngine, explode, memoryStorage, mergeCells, noteLiftEntriesDeleted, noteLogEntriesDeleted, restoreLogEntries, stableStringify, topFromCells, validSyncKey, type Queued, type StorageLike } from "../src/sync";
+import { API_BASE, EXPLICIT_DEL_KEY, SEP, canonicalTop, createSyncEngine, explode, memoryStorage, mergeCells, mergeWithRemotePriority, noteLiftEntriesDeleted, noteLogEntriesDeleted, restoreLogEntries, stableStringify, topFromCells, validSyncKey, type Queued, type StorageLike } from "../src/sync";
 
 function entry(id: number, name: string) {
   return { id, meal: "午餐", name, grams: 100, k: 116, p: 2.6, c: 25.9, f: 0.3 };
@@ -474,3 +474,14 @@ function loggedFoods() {
   const engine = createSyncEngine({ storage, fetchImpl: cloudFetch(items, () => clock.now), now: () => clock.now, online: () => true });
   return { items, storage, engine: { login: () => engine.login("a@b.cn", "123456"), sync: () => engine.sync() }, clock };
 }
+
+describe("empty doc guard", () => {
+  it("an empty local doc never overwrites a non-empty cloud doc", () => {
+    const local: Queued[] = [{ key: "fl_tpl", value: "{}", updatedAt: 2000, deleted: false }];
+    const remote: Queued[] = [{ key: "fl_tpl", value: '{"鸡胸常规":[]}', updatedAt: 1000, deleted: false }];
+    const merged = mergeWithRemotePriority(local, remote, () => false);
+    expect(merged.find((i) => i.key === "fl_tpl")?.value).toBe('{"鸡胸常规":[]}');
+    const edited: Queued[] = [{ key: "fl_tpl", value: '{"新常规":[]}', updatedAt: 2000, deleted: false }];
+    expect(mergeWithRemotePriority(edited, remote, () => false).find((i) => i.key === "fl_tpl")?.value).toBe('{"新常规":[]}');
+  });
+});

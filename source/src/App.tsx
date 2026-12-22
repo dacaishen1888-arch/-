@@ -1311,6 +1311,24 @@ export default function App() {
   const [date, setDate] = useState<string>(today);
   const [log, setLog] = useState<Record<string, Entry[]>>(() => load<Record<string, Entry[]>>("fl_log", {}));
   const [body, setBody] = useState<Body[]>(() => load<Body[]>("fl_body", []));
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("fl_body_fix_v73") === "1") return;
+      localStorage.setItem("fl_body_fix_v73", "1");
+      // 按 2026-12-22 发来的体测图补 11-11 一行，并改正 12-22 把肌肉量填进骨骼肌的那行（仅当数值与误填一致时）。
+      setBody((rows: Body[]) => {
+        let next = rows.slice();
+        if (!next.some((r) => r.date === "2026-11-11")) next.push({ date: "2026-11-11", w: 80.1, waist: 0, bf: 17.7, lbm: 66, muscle: 37.8, vf: 8 });
+        next = next.map((r) => r.date === "2026-12-22" && r.w === 81 && r.muscle === 64 ? { ...r, w: 79.5, bf: 14.5, lbm: 68, muscle: 38.6, vf: 6 } : r);
+        return next.sort((x, y) => x.date.localeCompare(y.date));
+      });
+      // 目标是减脂不减重：把旧默认的「减重 0.5%」一次性切到维持，之后用户自己改的不再动。
+      if (localStorage.getItem("fl_goal_hold_v73") !== "1") {
+        localStorage.setItem("fl_goal_hold_v73", "1");
+        setGoalPace((g: GoalPace) => g.mode === "cut" && g.pct === 0.5 ? { mode: "hold", pct: 0 } : g);
+      }
+    } catch (e) { /* ignore */ }
+  }, []);
   const [meal, setMeal] = useState<string>(() => {
     try { const s = sessionStorage.getItem("ct_meal_pick"); if (s && (MEALS as readonly string[]).includes(s)) return s; } catch { /* ignore */ }
     return suggestMeal(shanghaiClock(new Date()).h);
@@ -2170,7 +2188,7 @@ export default function App() {
         <div className="ct-chead"><h2 className="ct-ctitle">自动调目标</h2><span className="ct-cycle">{weekday(today) === 1 ? "本周一" : "每周一复查"}</span></div>
         <p className="ct-note">{weekday(today) === 1 ? "今天是周一。下面这一句是按平滑体重和实际摄入反推的，点应用才会改碳循环。" : "今天不是周一。数字按最新记录现算，建议每周一再看一次。点应用才会改。"}</p>
         <div className="ct-kinds fit3" role="group" aria-label="目标速度">
-          {([["cut", "减重"], ["hold", "维持"], ["bulk", "增肌"]] as const).map(([mode, label]) => <button type="button" key={mode} className={goalPace.mode === mode ? "train on" : "train"} aria-pressed={goalPace.mode === mode} onClick={() => setGoalPace(parseGoalPace({ mode, pct: goalPace.pct || (mode === "bulk" ? 0.25 : 0.5) }))}>{label}</button>)}
+          {([["cut", "减重"], ["hold", "维持·减脂"], ["bulk", "增肌"]] as const).map(([mode, label]) => <button type="button" key={mode} className={goalPace.mode === mode ? "train on" : "train"} aria-pressed={goalPace.mode === mode} onClick={() => setGoalPace(parseGoalPace({ mode, pct: goalPace.pct || (mode === "bulk" ? 0.25 : 0.5) }))}>{label}</button>)}
         </div>
         {goalPace.mode !== "hold" && <label className="ct-pf"><span>{goalPace.mode === "cut" ? "每周减重 %" : "每周增重 %"}</span><input aria-label="每周百分比" inputMode="decimal" defaultValue={String(goalPace.pct)} key={`${goalPace.mode}-${goalPace.pct}`} onBlur={(ev: { target: { value: string } }) => setGoalPace(parseGoalPace({ mode: goalPace.mode, pct: parseFloat(ev.target.value) }))} /></label>}
         <p className="ct-advice" data-testid="adapt-why">{proposal.sentence}</p>

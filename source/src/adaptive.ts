@@ -48,7 +48,7 @@ const CONF_LABEL: Record<Confidence, string> = { none: "不足", low: "低", med
 
 export function parseGoalPace(raw: unknown): GoalPace {
   const obj = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
-  const mode: GoalMode = obj.mode === "bulk" || obj.mode === "hold" || obj.mode === "cut" ? obj.mode : "cut";
+  const mode: GoalMode = obj.mode === "bulk" || obj.mode === "hold" || obj.mode === "cut" ? obj.mode : "hold";
   const fallback = mode === "bulk" ? 0.25 : 0.5;
   const pct = typeof obj.pct === "number" && isFinite(obj.pct) ? Math.round(Math.min(1.2, Math.max(0.1, obj.pct)) * 100) / 100 : fallback;
   return { mode, pct: mode === "hold" ? 0 : pct };

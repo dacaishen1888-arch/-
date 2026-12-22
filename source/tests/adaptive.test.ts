@@ -69,7 +69,7 @@ describe("adaptive targets", () => {
     expect(validSyncKey("fl_goal_pace")).toBe(true);
     expect(validSyncKey("fl_adapt_undo")).toBe(true);
     expect(parseGoalPace({ mode: "bulk", pct: 9 }).pct).toBe(1.2);
-    expect(parseGoalPace(null)).toEqual({ mode: "cut", pct: 0.5 });
+    expect(parseGoalPace(null)).toEqual({ mode: "hold", pct: 0 });
   });
 });
 
