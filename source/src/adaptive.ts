@@ -222,3 +222,8 @@ export function applyProposal(plan: WeekPlan | null | undefined, days: readonly 
 export function confidenceLabel(level: Confidence): string {
   return CONF_LABEL[level];
 }
+
+/** 本周已经应用过自动调整就锁定，避免重复点「应用」一层层叠加调整量。撤销后可重新应用。 */
+export function appliedThisWeek(undo: AdaptUndo | null | undefined, today: string): boolean {
+  return !!undo && mondayOf(undo.at) === mondayOf(today);
+}

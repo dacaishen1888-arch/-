@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyProposal, dailyKcalDelta, inferTdee, intakeWeight, parseGoalPace, proposeWeek } from "../src/adaptive";
+import { appliedThisWeek, applyProposal, dailyKcalDelta, inferTdee, intakeWeight, parseGoalPace, proposeWeek } from "../src/adaptive";
 import { addDays, PROFILE_DEFAULT, targetsFor, type Entry } from "../src/logic";
 import { validSyncKey } from "../src/sync";
 
@@ -70,5 +70,15 @@ describe("adaptive targets", () => {
     expect(validSyncKey("fl_adapt_undo")).toBe(true);
     expect(parseGoalPace({ mode: "bulk", pct: 9 }).pct).toBe(1.2);
     expect(parseGoalPace(null)).toEqual({ mode: "cut", pct: 0.5 });
+  });
+});
+
+describe("appliedThisWeek", () => {
+  it("locks repeat applies within the same week only", () => {
+    const undo = { at: "2026-12-22", plan: {} };
+    expect(appliedThisWeek(undo, "2026-12-22")).toBe(true);
+    expect(appliedThisWeek(undo, "2026-12-27")).toBe(true);
+    expect(appliedThisWeek(undo, "2026-12-28")).toBe(false);
+    expect(appliedThisWeek(null, "2026-12-22")).toBe(false);
   });
 });
