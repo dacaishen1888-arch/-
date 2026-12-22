@@ -75,11 +75,18 @@ describe("expenditure hint", () => {
     expect(hint!.text).toContain(`上调约 ${hint!.adjust} kcal`);
     expect(hint!.text).toContain("不会改已经设好的目标");
     const flat = spendHint([{ date: "2026-11-01", w: 80 }, { date: "2026-11-21", w: 80 }], log, PROFILE_DEFAULT);
-    expect(flat!.adjust).toBe(-150);
-    expect(flat!.text).toContain("下调约 150 kcal");
-    expect(flat!.preview.avgAfter).toBe(flat!.targetAvg - 150);
-    expect(flat!.preview.trainAfter).toBe(flat!.preview.trainBefore - 150);
-    expect(flat!.preview.cardioAfter).toBe(flat!.preview.cardioBefore - 150);
-    expect(flat!.preview.restAfter).toBe(flat!.preview.restBefore - 150);
+    // 减脂不减重：80kg 在 75–80 区间内，按维持对照，不再按每周减重 0.5kg 下调。
+    expect(flat!.adjust).toBe(150);
+    expect(flat!.text).toContain("75–80kg 区间内");
+    expect(flat!.preview.avgAfter).toBe(flat!.targetAvg + 150);
+    expect(flat!.preview.trainAfter).toBe(flat!.preview.trainBefore + 150);
+    expect(flat!.preview.cardioAfter).toBe(flat!.preview.cardioBefore + 150);
+    expect(flat!.preview.restAfter).toBe(flat!.preview.restBefore + 150);
+    const sparse: Record<string, Entry[]> = {};
+    for (let i = 0; i < 21; i++) sparse[addDays("2026-11-01", i)] = [{ id: i, meal: "午餐", name: "饭", grams: 100, k: 984, p: 80, c: 100, f: 30 }];
+    const incomplete = spendHint(weights, sparse, PROFILE_DEFAULT);
+    expect(incomplete!.adjust).toBe(0);
+    expect(incomplete!.preview.incomplete).toBe(true);
+    expect(incomplete!.text).toContain("先不按这个数调整热量");
   });
 });
