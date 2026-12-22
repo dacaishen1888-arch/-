@@ -14,7 +14,7 @@ import { AccountSync, SyncDot, useSyncStatus } from "./accountSync";
 import { DayBoard, DayFigures, Sheet, dayTone, leadingBlanks, monthDates, shiftMonth, type CalCell } from "./dayBoard";
 import { canonicalTop, installCloudSync, noteLiftEntriesDeleted, noteLogEntriesDeleted, restoreLogEntries, SYNC_APPLY_EVENT } from "./sync";
 import { noteLocalDataChanged } from "./syncBus";
-import { applyProposal, inferTdee, parseAdaptUndo, parseGoalPace, proposeWeek, type AdaptUndo, type GoalPace } from "./adaptive";
+import { appliedThisWeek, applyProposal, inferTdee, parseAdaptUndo, parseGoalPace, proposeWeek, type AdaptUndo, type GoalPace } from "./adaptive";
 import { cycleCaption, leanMass, parseCarbRules, partLabel, tierOf, PARTS, type CarbRules, type CarbTier, type TrainPart } from "./logic";
 import { parseLifts, type Lift, type TrainDraft } from "./train";
 import { TrainPanel } from "./trainUi";
@@ -1769,8 +1769,9 @@ export default function App() {
   const hint = useMemo(() => spendHint(body, log, profile), [body, log, profile]);
   const tdeeRead = useMemo(() => inferTdee(body.filter((b: Body) => b.w > 0), log, profile, dayKinds, weekPlan, carbRules), [body, log, profile, dayKinds, weekPlan, carbRules]);
   const proposal = useMemo(() => proposeWeek(profile, weekPlan, tdeeRead, goalPace, today, carbRules), [profile, weekPlan, tdeeRead, goalPace, today, carbRules]);
+  const adaptApplied = appliedThisWeek(adaptUndo, today);
   const applyAdapt = () => {
-    if (!proposal.ok) return;
+    if (!proposal.ok || adaptApplied) return;
     setAdaptUndo({ at: today, plan: weekPlan });
     setWeekPlan(applyProposal(weekPlan, proposal.days));
     flash("已应用本周目标，可以撤销");
@@ -2175,7 +2176,8 @@ export default function App() {
         <p className="ct-advice" data-testid="adapt-why">{proposal.sentence}</p>
         {proposal.ok && <div className="ct-days">{proposal.days.map((day) => <p key={day.weekday} className="ct-note">{`周${WEEKDAYS[day.weekday]} · ${dayKindLabel(day.kind)} · ${day.kcal} kcal · 蛋白 ${proteinBand(day.pMin, day.pMax)}g · 碳水 ${proteinBand(day.cMin, day.cMax)}g · 脂肪 ${day.f}g`}</p>)}</div>}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          {proposal.ok && <Btn label="应用" variant="primary" onClick={applyAdapt} />}
+          {proposal.ok && !adaptApplied && <Btn label="应用" variant="primary" onClick={applyAdapt} />}
+          {adaptApplied && <span className="ct-note">已应用本周目标，下周一再复查；重复点不会再叠加。</span>}
           {adaptUndo && <Btn label="撤销" onClick={undoAdapt} />}
         </div>
       </div>
