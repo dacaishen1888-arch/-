@@ -1010,6 +1010,14 @@ export type SpendHint = {
   targetAvg: number;
   adjust: number;
   text: string;
+  preview: {
+    trainBefore: number; trainAfter: number;
+    cardioBefore: number; cardioAfter: number;
+    restBefore: number; restAfter: number;
+    avgAfter: number;
+    projectedPerWeek: number;
+    incomplete: boolean;
+  };
 };
 
 /** Estimate expenditure from smoothed weight and logged intake. Suggest only; never writes targets. Needs a 14-day span and at least 7 logged days. */
@@ -1034,14 +1042,26 @@ export function spendHint(weights: readonly { date: string; w: number }[], log: 
   const delta = end.value - start.value;
   const perWeek = Math.round(delta / days * 7 * 100) / 100;
   const spend = r0(avgIn - (delta / days) * KCAL_PER_KG);
-  const targetAvg = r0((calcTargets(profile, "train").kcal * 5 + calcTargets(profile, "cardio").kcal + calcTargets(profile, "rest").kcal) / 7);
+  const trainK = calcTargets(profile, "train").kcal;
+  const cardioK = calcTargets(profile, "cardio").kcal;
+  const restK = calcTargets(profile, "rest").kcal;
+  const targetAvg = r0((trainK * 5 + cardioK + restK) / 7);
   const toward = r0(spend - 550 - targetAvg);
   const stepped = Math.round(toward / 50) * 50;
   const adjust = Math.abs(stepped) < 50 ? 0 : Math.max(-150, Math.min(150, stepped));
   const pace = perWeek < 0 ? `下降 ${Math.abs(perWeek)} kg/周` : perWeek > 0 ? `上升 ${perWeek} kg/周` : "基本持平";
   const dir = adjust > 0 ? `上调约 ${adjust} kcal` : adjust < 0 ? `下调约 ${-adjust} kcal` : "先不用改";
   const text = `按最近 ${days} 天的平滑体重（${pace}）和其中 ${loggedDays} 天的平均摄入 ${avgIn} kcal，估算实际消耗约 ${spend} kcal/天。按每周约 0.5kg 的减重来对照，当前一周目标大约每天 ${targetAvg} kcal。建议每天热量${dir}。这只是提示，不会改已经设好的目标。1kg 按 ${KCAL_PER_KG} kcal 估算。`;
-  return { days, loggedDays, startW: start.value, endW: end.value, deltaKg: Math.round(delta * 100) / 100, perWeek, avgIn, spend, targetAvg, adjust, text };
+  const avgAfter = targetAvg + adjust;
+  const preview = {
+    trainBefore: trainK, trainAfter: trainK + adjust,
+    cardioBefore: cardioK, cardioAfter: cardioK + adjust,
+    restBefore: restK, restAfter: restK + adjust,
+    avgAfter,
+    projectedPerWeek: Math.round((avgAfter - spend) * 7 / KCAL_PER_KG * 100) / 100,
+    incomplete: avgIn < targetAvg * 0.75,
+  };
+  return { days, loggedDays, startW: start.value, endW: end.value, deltaKg: Math.round(delta * 100) / 100, perWeek, avgIn, spend, targetAvg, adjust, text, preview };
 }
 
 export function movingAverage(points: { date: string; value: number }[], windowDays = 7): { date: string; value: number }[] {
