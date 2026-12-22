@@ -77,5 +77,9 @@ describe("expenditure hint", () => {
     const flat = spendHint([{ date: "2026-11-01", w: 80 }, { date: "2026-11-21", w: 80 }], log, PROFILE_DEFAULT);
     expect(flat!.adjust).toBe(-150);
     expect(flat!.text).toContain("下调约 150 kcal");
+    expect(flat!.preview.avgAfter).toBe(flat!.targetAvg - 150);
+    expect(flat!.preview.trainAfter).toBe(flat!.preview.trainBefore - 150);
+    expect(flat!.preview.cardioAfter).toBe(flat!.preview.cardioBefore - 150);
+    expect(flat!.preview.restAfter).toBe(flat!.preview.restBefore - 150);
   });
 });

@@ -2286,7 +2286,14 @@ export default function App() {
         {maWa.length > 1 && <LineChart points={maWa.map((b: Body, i: number) => ({ label: lbl(maWa, i), value: b.waist }))} floor={Math.floor(Math.min(...maWa.map((b: Body) => b.waist)) - 2)} ceiling={Math.ceil(Math.max(...maWa.map((b: Body) => b.waist)) + 2)} unit="cm" labels={["腰围 7日移动平均"]} />}
         {rate && <Text>{`按7日均值：每周${rate.kg >= 0 ? "下降" : "上升"} ${Math.abs(rate.kg)} kg（${Math.abs(rate.pct)}%/周）`}</Text>}
         {rate && rate.pct > 1 && <Callout tone="warning" lead="⚠️ 掉秤过快">每周减重超过体重的1%，容易流失肌肉。建议每天多吃100–200kcal碳水，并确保蛋白达标。</Callout>}
-        {hint && <div data-testid="spend-hint"><Callout lead="建议调整">{hint.text}</Callout></div>}
+        {hint && <div data-testid="spend-hint"><Callout lead="建议调整">{hint.text}
+          <div data-testid="adjust-preview" style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid rgba(255,255,255,.18)", fontSize: 14, lineHeight: 1.7 }}>
+            <strong>调整预览{hint.adjust !== 0 ? `（每天${hint.adjust > 0 ? " +" : " "}${hint.adjust} kcal）` : "（不用改）"}</strong>
+            <div>训练日 {hint.preview.trainBefore} → {hint.preview.trainAfter} · 有氧日 {hint.preview.cardioBefore} → {hint.preview.cardioAfter} · 休息日 {hint.preview.restBefore} → {hint.preview.restAfter}</div>
+            <div>一周日均 {hint.targetAvg} → {hint.preview.avgAfter} kcal，按估算消耗 {hint.spend} kcal/天，预计每周{hint.preview.projectedPerWeek < 0 ? `下降 ${Math.abs(hint.preview.projectedPerWeek)} kg` : hint.preview.projectedPerWeek > 0 ? `上升 ${hint.preview.projectedPerWeek} kg` : "基本持平"}。</div>
+            {hint.preview.incomplete && <div>平均摄入明显低于当前目标，饮食记录可能不全，这个预览只作对照，先别照着改。</div>}
+          </div>
+        </Callout></div>}
         {(() => { const lean = body.map((b: Body) => ({ date: b.date, v: leanMass(b) })).filter((b): b is { date: string; v: number } => b.v != null); return lean.length > 1 ? <LineChart points={lean.slice(-30).map((b) => ({ label: b.date.slice(5), value: b.v }))} floor={Math.floor(Math.min(...lean.map((b) => b.v)) - 1)} ceiling={Math.ceil(Math.max(...lean.map((b) => b.v)) + 1)} unit="kg" labels={["去脂体重"]} /> : null; })()}
         {body.filter((b: Body) => (b.muscle || 0) > 0).length > 1 && <LineChart points={body.filter((b: Body) => (b.muscle || 0) > 0).slice(-30).map((b: Body) => ({ label: b.date.slice(5), value: b.muscle || 0 }))} floor={Math.floor(Math.min(...body.filter((b: Body) => (b.muscle || 0) > 0).map((b: Body) => b.muscle || 0)) - 1)} ceiling={Math.ceil(Math.max(...body.filter((b: Body) => (b.muscle || 0) > 0).map((b: Body) => b.muscle || 0)) + 1)} unit="kg" labels={["骨骼肌"]} />}
         {body.filter((b: Body) => (b.vf || 0) > 0).length > 1 && <LineChart points={body.filter((b: Body) => (b.vf || 0) > 0).slice(-30).map((b: Body) => ({ label: b.date.slice(5), value: b.vf || 0 }))} floor={0} ceiling={Math.ceil(Math.max(...body.filter((b: Body) => (b.vf || 0) > 0).map((b: Body) => b.vf || 0)) + 1)} unit="" labels={["内脏脂肪"]} />}
