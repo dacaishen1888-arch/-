@@ -1438,6 +1438,7 @@ export default function App() {
     return Array.isArray(rows) ? rows.filter((r) => r && r.ts >= cutoff && r.entry) : [];
   });
   const [oplogOpen, setOplogOpen] = useState<boolean>(false);
+  const [oplogSel, setOplogSel] = useState<Set<string>>(new Set());
   const [updateWorker, setUpdateWorker] = useState<ServiceWorker | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState<boolean>(false);
   useEffect(() => {
@@ -1487,15 +1488,30 @@ export default function App() {
       flash(`已删除 ${op.entry.name}`);
     }
   };
+  const opKey = (op: OpLog, i: number) => `${op.ts}-${op.entry.id}-${i}`;
+  const restoreSelected = () => {
+    const picked = oplog.filter((op, i) => oplogSel.has(opKey(op, i)));
+    if (!picked.length) return;
+    picked.forEach((op) => restoreOp(op));
+    setOplogSel(new Set());
+    flash(`已批量处理 ${picked.length} 条`);
+  };
   const oplogPanel = oplogOpen ? (
     <div data-testid="oplog" style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: "40vh", overflowY: "auto", marginTop: 8 }}>
-      {oplog.length === 0 ? <p className="ct-note">最近 7 天还没有操作记录。</p> : oplog.map((op, i) => (
-        <div key={`${op.ts}-${op.entry.id}-${i}`} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#cbb6c0" }}>
+      {oplog.length === 0 ? <p className="ct-note">最近 7 天还没有操作记录。</p> : <>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <button type="button" className="ct-sbtn" onClick={() => setOplogSel(oplogSel.size === oplog.length ? new Set() : new Set(oplog.map((op, i) => opKey(op, i))))}>{oplogSel.size === oplog.length ? "取消全选" : "全选"}</button>
+          <button type="button" className="ct-sbtn" disabled={!oplogSel.size} onClick={restoreSelected}>{`批量恢复${oplogSel.size ? ` (${oplogSel.size})` : ""}`}</button>
+        </div>
+        {oplog.map((op, i) => (
+        <div key={opKey(op, i)} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#cbb6c0" }}>
+          <input type="checkbox" aria-label={`选择 ${op.entry.name}`} checked={oplogSel.has(opKey(op, i))} onChange={() => setOplogSel((s) => { const n = new Set(s); if (n.has(opKey(op, i))) n.delete(opKey(op, i)); else n.add(opKey(op, i)); return n; })} style={{ flex: "none", width: 18, height: 18, accentColor: "#d4376c" }} />
           <span style={{ flex: "none", color: op.type === "del" ? "#ff8f5a" : op.type === "add" ? "#3dcc7a" : "#e3b34c", fontWeight: 700 }}>{op.type === "del" ? "删除" : op.type === "add" ? "添加" : "修改"}</span>
           <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{`${new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(op.ts)} · ${op.date.slice(5)} ${op.entry.meal} ${op.entry.name}${op.entry.grams ? ` ${r0(op.entry.grams)}g` : ""} · ${r0(op.entry.k)}kcal`}</span>
           <button type="button" className="ct-sbtn" onClick={() => restoreOp(op)}>{op.type === "del" ? "恢复" : op.type === "edit" ? "还原" : "删除"}</button>
         </div>
-      ))}
+        ))}
+      </>}
     </div>
   ) : null;
   useEffect(() => save("fl_body", body), [body]);
