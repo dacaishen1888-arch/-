@@ -1447,12 +1447,16 @@ export default function App() {
   const train = kind === "train";
   const tg = targetsFor(profile, date, dayKinds, weekPlan, carbRules);
   const tgT = calcTargets(profile, "train"), tgC = calcTargets(profile, "cardio"), tgR = calcTargets(profile, "rest");
-  const pickKind = (next: DayKind) => setDayKinds((M) => {
-    const c = { ...M };
-    if (c[date] === next || next === autoKind) delete c[date];
-    else c[date] = next;
-    return c;
-  });
+  const pickKind = (next: DayKind) => {
+    // 改成与计划不同的日子类型要确认，防止滑动页面时误触把训练日切成低碳。
+    if (next !== autoKind && dayKinds[date] !== next && !window.confirm(`把 ${date} 改成「${dayKindLabel(next)}」？目标会按这个类型算。`)) return;
+    setDayKinds((M) => {
+      const c = { ...M };
+      if (c[date] === next || next === autoKind) delete c[date];
+      else c[date] = next;
+      return c;
+    });
+  };
   const entries: Entry[] = log[date] || [];
   const tot = sumEntries(entries);
   const coach = todayAnalysis(tot, tg, train, shanghaiClock(new Date()).h);

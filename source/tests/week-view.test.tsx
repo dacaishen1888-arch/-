@@ -59,6 +59,10 @@ describe("simple week view", () => {
     const cardioRing = screen.getByRole("img", { name: new RegExp(String(cardio.kcal)) }).getAttribute("aria-label") || "";
     expect(cardioRing).toContain(`${cardio.pMin}–${cardio.pMax}`);
     expect(cardioRing).toContain(`${cardio.cMin}–${cardio.cMax}`);
+    window.confirm = () => false;
+    fireEvent.click(screen.getByRole("button", { name: "休息日·低碳" }));
+    expect(screen.getByTestId("day-type").getAttribute("data-manual")).toBe("0");
+    window.confirm = () => true;
     fireEvent.click(screen.getByRole("button", { name: "休息日·低碳" }));
     expect(screen.getByTestId("day-type").textContent).toContain("休息日·低碳·手动");
     expect(screen.getByRole("img", { name: new RegExp(String(rest.kcal)) })).toBeTruthy();
