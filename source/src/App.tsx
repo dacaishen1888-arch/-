@@ -1496,8 +1496,13 @@ export default function App() {
     setOplogSel(new Set());
     flash(`已批量处理 ${picked.length} 条`);
   };
-  const oplogPanel = oplogOpen ? (
-    <div data-testid="oplog" style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: "40vh", overflowY: "auto", marginTop: 8 }}>
+  const oplogPanel = oplogOpen ? createPortal(
+    <div data-testid="oplog-mask" onClick={() => setOplogOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 90, background: "rgba(8,4,8,.62)", display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
+    <div data-testid="oplog" role="dialog" aria-label="操作日志" onClick={(ev) => ev.stopPropagation()} style={{ display: "flex", flexDirection: "column", gap: 6, width: "min(560px, 100%)", maxHeight: "72vh", overflowY: "auto", background: "#1b1218", border: "1px solid rgba(227,179,76,.35)", borderRadius: "18px 18px 0 0", padding: "14px 14px calc(env(safe-area-inset-bottom) + 14px)", boxShadow: "0 -16px 44px rgba(0,0,0,.55)" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+        <strong style={{ fontSize: 16, color: "#f6e7c1" }}>操作日志 · 最近 7 天</strong>
+        <button type="button" className="ct-sbtn" aria-label="关闭操作日志" onClick={() => setOplogOpen(false)}>关闭</button>
+      </div>
       {oplog.length === 0 ? <p className="ct-note">最近 7 天还没有操作记录。</p> : <>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <button type="button" className="ct-sbtn" onClick={() => setOplogSel(oplogSel.size === oplog.length ? new Set() : new Set(oplog.map((op, i) => opKey(op, i))))}>{oplogSel.size === oplog.length ? "取消全选" : "全选"}</button>
@@ -1513,6 +1518,7 @@ export default function App() {
         ))}
       </>}
     </div>
+    </div>, document.body
   ) : null;
   useEffect(() => save("fl_body", body), [body]);
   const [water, setWater] = useState<Record<string, number>>(() => load<Record<string, number>>("fl_water", {}));
