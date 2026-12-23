@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { type ChangeEvent, useRef, Page, Section, Text, Grid, Input, Select, Button, Segmented, Rows, Table, LineChart, Properties, Callout, NumberedList, Toggle, Steps, Floating, Fragment, useGrokTheme, useState, useEffect, useMemo } from "grok/canvas";
-import { MEALS, PROFILE_DEFAULT, QTY_CHIPS, WHEY_DOSE, WHEY_NOTE, WHEY_SCOOP, addDays, addSeparateRoutines, analyzeWindow, applyQty, calcTargets, carbWhy, clampQty, migrateProteinTargets, migrateWheySupplement, dayDiff, dayKindLabel, dayKindOf, dayKindShort, dueReminders, entryFromFood, entryFromSupplement, fatLeftLabel, foodFromEntry as foodFromEntryEx, formatMacro, formatQty, holdPress, isBaseFoodName, isRoutineFood, isSameFoodName, foodBaseName, macroBrief, markReminderSeen, mergeSearchFoods, movingAverage, myFoodLabel, needsTrainCarb, parseWeekPlan, pickReminder, plannedKind, proteinBand, r0, resolveDayKind, scaleEntryGrams, scaleEntryKcal, seenReminders, servingAmount, shanghaiClock, shanghaiToday, spendHint, streakCount, suggestMeal, targetsFor, todayAnalysis, weekBalance, weekday, weekDates, mondayOf, analyzeDates, weeklyDeficit, type Body, type DayKind, type Entry, type Food, type HoldEvent, type HoldState, type Profile, type Reminder, type SavedDayTarget, type WeekPlan, type WeekSlot } from "./logic";
+import { MEALS, PROFILE_DEFAULT, QTY_CHIPS, WHEY_DOSE, WHEY_NOTE, WHEY_SCOOP, addDays, addSeparateRoutines, analyzeWindow, applyQty, calcTargets, carbWhy, clampQty, migrateProteinTargets, migrateWheySupplement, dayDiff, dayKindLabel, dayKindOf, dayKindShort, dueReminders, entryFromFood, entryFromSupplement, fatLeftLabel, foodFromEntry as foodFromEntryEx, formatMacro, formatQty, holdPress, isBaseFoodName, isRoutineFood, isSameFoodName, foodBaseName, macroBrief, markReminderSeen, mergeSearchFoods, movingAverage, myFoodLabel, needsTrainCarb, parseWeekPlan, pickReminder, plannedKind, proteinBand, r0, resolveDayKind, scaleEntryGrams, scaleEntryKcal, seenReminders, servingAmount, shanghaiClock, shanghaiToday, spendHint, streakCount, sumEntries, suggestMeal, targetsFor, todayAnalysis, weekBalance, weekday, weekDates, mondayOf, analyzeDates, weeklyDeficit, type Body, type DayKind, type Entry, type Food, type HoldEvent, type HoldState, type Profile, type Reminder, type SavedDayTarget, type WeekPlan, type WeekSlot } from "./logic";
 import { CN_COUNT, CN_FOODS } from "./cnFoods";
 import { parseMealLog, talkCommand, type MealLog } from "./parseMeal";
 import { capturePage, deliverShot } from "./sharePage";
@@ -1454,7 +1454,7 @@ export default function App() {
     return c;
   });
   const entries: Entry[] = log[date] || [];
-  const tot = entries.reduce((a: { k: number; p: number; c: number; f: number }, e: Entry) => ({ k: a.k + e.k, p: a.p + e.p, c: a.c + e.c, f: a.f + e.f }), { k: 0, p: 0, c: 0, f: 0 });
+  const tot = sumEntries(entries);
   const coach = todayAnalysis(tot, tg, train, shanghaiClock(new Date()).h);
   const nudgeRef = useRef<{ log: typeof log; profile: Profile; today: string; remindOn: boolean; dayKinds: Record<string, DayKind>; weekPlan: WeekPlan; carbRules: CarbRules }>({ log, profile, today, remindOn, dayKinds, weekPlan, carbRules });
   nudgeRef.current = { log, profile, today, remindOn, dayKinds, weekPlan, carbRules };
@@ -2141,17 +2141,17 @@ export default function App() {
         <div className="ct-card ct-home-log">
           <div className="ct-chead"><h2 className="ct-ctitle">今日记录</h2></div>
           <div className="ct-loglist">
-            {MEALS.filter((m: string) => entries.some((e: Entry) => e.meal === m)).map((m: string) => {
+            {[...MEALS, ...entries.map((e: Entry) => e.meal).filter((m: string, i: number, a: string[]) => m && !(MEALS as readonly string[]).includes(m) && a.indexOf(m) === i)].filter((m: string) => entries.some((e: Entry) => e.meal === m)).map((m: string) => {
               const es = entries.filter((e: Entry) => e.meal === m);
-              const mk = es.reduce((a: number, e: Entry) => a + e.k, 0), mp = es.reduce((a: number, e: Entry) => a + e.p, 0), mc = es.reduce((a: number, e: Entry) => a + e.c, 0), mf = es.reduce((a: number, e: Entry) => a + e.f, 0);
+              const ms = sumEntries(es), mk = ms.k, mp = ms.p, mc = ms.c, mf = ms.f;
               const editing = mealEdit === m;
               return (
-                <div key={m} className="ct-meal" data-meal={m} data-editing={editing ? "1" : "0"} style={{ background: `${MEAL_C[m]}14`, border: `1px solid ${MEAL_C[m]}33`, borderLeft: `4px solid ${MEAL_C[m]}` }}>
+                <div key={m} className="ct-meal" data-meal={m} data-editing={editing ? "1" : "0"} style={{ background: `${MEAL_C[m] || "#e7b0e4"}14`, border: `1px solid ${MEAL_C[m] || "#e7b0e4"}33`, borderLeft: `4px solid ${MEAL_C[m] || "#e7b0e4"}` }}>
                   <div className="ct-mhead">
-                    <span className="ct-micon" style={{ background: `${MEAL_C[m]}2e` }}>{MEAL_I[m]}</span>
-                    <span className="ct-mname" style={{ color: MEAL_C[m] }}>{m}</span>
+                    <span className="ct-micon" style={{ background: `${MEAL_C[m] || "#e7b0e4"}2e` }}>{MEAL_I[m] || "🍽️"}</span>
+                    <span className="ct-mname" style={{ color: MEAL_C[m] || "#e7b0e4" }}>{m}</span>
                     <button type="button" className={`ct-ib${editing ? " on" : ""}`} aria-pressed={editing} aria-label={editing ? `完成编辑${m}` : `编辑${m}`} onClick={() => setMealEdit(editing ? "" : m)}>{editing ? chk : pen}</button>
-                    <span className="ct-msum"><b style={{ color: MEAL_C[m] }}>{r0(mk)}</b>{` kcal · 碳 ${formatMacro(mc)}g · 蛋 ${formatMacro(mp)}g · 脂 ${formatMacro(mf)}g`}</span>
+                    <span className="ct-msum"><b style={{ color: MEAL_C[m] || "#e7b0e4" }}>{r0(mk)}</b>{` kcal · 碳 ${formatMacro(mc)}g · 蛋 ${formatMacro(mp)}g · 脂 ${formatMacro(mf)}g`}</span>
                   </div>
                   {needsTrainCarb(train, m, mc) && <p className="ct-carb" data-testid={`carb-${m}`}>训练前后补碳：建议各 40–60g</p>}
                   {es.map((e: Entry) => (
