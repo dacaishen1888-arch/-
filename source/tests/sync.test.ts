@@ -512,3 +512,19 @@ describe("deleted food stays deleted", () => {
     expect(applied.every((patch) => !("fl_log" in patch))).toBe(true);
   });
 });
+
+describe("day kind revert stays reverted", () => {
+  it("clearing the only manual day kind is not resurrected from cloud", async () => {
+    const clock = { now: 1_700_000_000_000 };
+    const items = new Map<string, Queued>();
+    const storage = memoryStorage({ fl_day_kind: JSON.stringify({ "2026-12-23": "rest" }) });
+    const engine = createSyncEngine({ storage, fetchImpl: cloudFetch(items, () => clock.now), now: () => clock.now, online: () => true });
+    await engine.login("a@b.cn", "123456");
+    expect(items.get(`fl_day_kind${SEP}2026-12-23`)?.deleted).toBe(false);
+    clock.now += 5000;
+    storage.setItem("fl_day_kind", "{}");
+    await engine.sync();
+    expect(items.get(`fl_day_kind${SEP}2026-12-23`)?.deleted).toBe(true);
+    expect(JSON.parse(storage.getItem("fl_day_kind") || "{}")).toEqual({});
+  });
+});

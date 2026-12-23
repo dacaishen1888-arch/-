@@ -434,7 +434,10 @@ function captureInto(state: Persisted, raw: Record<string, string | null>, now: 
     const prefix = `${root}${SEP}`;
     const liveClocks = Object.entries(state.clocks).filter(([key, clock]) => key.startsWith(prefix) && clock.d === 0).length;
     const livePresent = [...seen].filter((key) => key.startsWith(prefix)).length;
-    if (liveClocks > 0 && (raw[root] == null || livePresent === 0)) protect.add(root);
+    // 饮食/训练整包拆不出条目时才防批量墓碑；日子类型/体测/饮水/补剂删掉最后一条是正常操作，
+    // 若也挡住墓碑，云端旧值会把刚切回的高碳又写回低碳。
+    const entryRoot = root === "fl_log" || root === "fl_lifts";
+    if (liveClocks > 0 && (raw[root] == null || (entryRoot && livePresent === 0))) protect.add(root);
   }
   let explicitChanged = false;
   for (const [key, clock] of Object.entries(state.clocks)) {
