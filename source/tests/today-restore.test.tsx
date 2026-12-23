@@ -202,3 +202,26 @@ describe("draggable AI icon", () => {
     expect(screen.getByTestId("ai-panel").getAttribute("data-open")).toBe("1");
   });
 });
+
+describe("operation log multi-select", () => {
+  afterEach(() => cleanup());
+  it("batch restores selected deletions", () => {
+    localStorage.clear(); sessionStorage.clear(); window.scrollTo = () => {};
+    localStorage.setItem("fl_remind", "0"); localStorage.setItem("fl_profile_v29", "1"); localStorage.setItem("fl_profile_v35", "1");
+    localStorage.setItem("fl_body_fix_v73", "1"); localStorage.setItem("fl_goal_hold_v73", "1");
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());
+    localStorage.setItem("fl_log", JSON.stringify({ [today]: [
+      { id: 31, meal: "午餐", name: "鸭腿饭", grams: 504, k: 716, p: 52, c: 96, f: 17 },
+      { id: 32, meal: "加餐", name: "鸡胸肉", grams: 105, k: 173, p: 33, c: 0, f: 4 },
+    ] }));
+    render(<App />);
+    fireEvent.click(document.querySelectorAll(".ct-swipe-del")[0]);
+    fireEvent.click(document.querySelectorAll(".ct-swipe-del")[0]);
+    expect(document.querySelector("[data-meal='午餐']")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "操作日志" }));
+    fireEvent.click(screen.getByRole("button", { name: "全选" }));
+    fireEvent.click(screen.getByRole("button", { name: /批量恢复/ }));
+    expect(document.querySelector("[data-meal='午餐']")?.textContent).toContain("鸭腿饭");
+    expect(document.querySelector("[data-meal='加餐']")?.textContent).toContain("鸡胸肉");
+  });
+});
