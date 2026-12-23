@@ -545,7 +545,7 @@ describe("December day types", () => {
 });
 
 describe("service worker", () => {
-  it("bumps the cache to ct-v75", () => {
-    expect(readFileSync(path.join(process.cwd(), "public/sw.js"), "utf8")).toContain('const C = "ct-v75"');
+  it("bumps the cache to ct-v76", () => {
+    expect(readFileSync(path.join(process.cwd(), "public/sw.js"), "utf8")).toContain('const C = "ct-v76"');
   });
 });
