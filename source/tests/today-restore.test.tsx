@@ -179,3 +179,26 @@ describe("update prompt", () => {
     expect(sessionStorage.getItem("ct_update_confirmed")).toBe("1");
   });
 });
+
+describe("draggable AI icon", () => {
+  afterEach(() => cleanup());
+  it("drag moves the icon without opening chat and remembers position", () => {
+    localStorage.clear(); sessionStorage.clear(); window.scrollTo = () => {};
+    localStorage.setItem("fl_remind", "0"); localStorage.setItem("fl_profile_v29", "1"); localStorage.setItem("fl_profile_v35", "1");
+    localStorage.setItem("fl_body_fix_v73", "1"); localStorage.setItem("fl_goal_hold_v73", "1");
+    render(<App />);
+    const fab = screen.getByTestId("ai-fab") as HTMLButtonElement;
+    fab.setPointerCapture = () => {};
+    fab.getBoundingClientRect = () => ({ left: 300, top: 600, right: 354, bottom: 654, width: 54, height: 54, x: 300, y: 600, toJSON: () => ({}) }) as DOMRect;
+    fireEvent.pointerDown(fab, { clientX: 327, clientY: 627, pointerId: 1 });
+    fireEvent.pointerMove(fab, { clientX: 127, clientY: 427, pointerId: 1 });
+    fireEvent.pointerUp(fab, { clientX: 127, clientY: 427, pointerId: 1 });
+    fireEvent.click(fab);
+    expect(screen.getByTestId("ai-panel").getAttribute("data-open")).toBe("0");
+    expect(fab.style.left).toBe("100px");
+    expect(fab.style.top).toBe("400px");
+    expect(JSON.parse(localStorage.getItem("ct_ai_fab_pos") || "{}")).toEqual({ x: 100, y: 400 });
+    fireEvent.click(fab);
+    expect(screen.getByTestId("ai-panel").getAttribute("data-open")).toBe("1");
+  });
+});
