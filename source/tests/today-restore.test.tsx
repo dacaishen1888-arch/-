@@ -112,3 +112,25 @@ describe("today ring and log", () => {
     expect(document.body.textContent).toContain("乳清");
   });
 });
+
+describe("carb total follows deletions", () => {
+  afterEach(() => cleanup());
+  it("shows and can delete an entry with a non-standard meal, and carb drops", () => {
+    localStorage.clear(); sessionStorage.clear(); window.scrollTo = () => {};
+    localStorage.setItem("fl_remind", "0"); localStorage.setItem("fl_profile_v29", "1"); localStorage.setItem("fl_profile_v35", "1");
+    localStorage.setItem("fl_body_fix_v73", "1"); localStorage.setItem("fl_goal_hold_v73", "1");
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());
+    localStorage.setItem("fl_log", JSON.stringify({ [today]: [
+      { id: 11, meal: "夜宵", name: "炒面", grams: 200, k: 400, p: 10, c: 80, f: 8 },
+      { id: 12, meal: "午餐", name: "鸡胸", grams: 100, k: 116, p: 24, c: 0, f: 2 },
+    ] }));
+    render(<App />);
+    const ring = screen.getByRole("img", { name: /热量/ });
+    expect(ring.textContent).toContain("80/");
+    const meal = document.querySelector("[data-meal='夜宵']");
+    expect(meal?.textContent).toContain("炒面");
+    fireEvent.click(meal!.querySelector(".ct-swipe-del")!);
+    expect(screen.getByRole("img", { name: /热量/ }).textContent).toContain("0/");
+    expect(document.querySelector("[data-meal='夜宵']")).toBeNull();
+  });
+});
