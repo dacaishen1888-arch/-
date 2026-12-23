@@ -1402,6 +1402,74 @@ export default function App() {
   useEffect(() => save("fl_lifts", lifts), [lifts]);
   useEffect(() => { try { localStorage.setItem("fl_remind", remindOn ? "1" : "0"); noteLocalDataChanged(); } catch (e) { /* ignore */ } }, [remindOn]);
   useEffect(() => save("fl_log", log), [log]);
+  // 操作日志：最近 7 天饮食记录的添加/删除/修改，误删可恢复。只存本机，不参与同步。
+  type OpLog = { ts: number; type: "add" | "del" | "edit"; date: string; entry: Entry; prev?: Entry };
+  const [oplog, setOplog] = useState<OpLog[]>(() => {
+    const rows = load<OpLog[]>("ct_oplog_v1", []);
+    const cutoff = Date.now() - 7 * 24 * 3600 * 1000;
+    return Array.isArray(rows) ? rows.filter((r) => r && r.ts >= cutoff && r.entry) : [];
+  });
+  const [oplogOpen, setOplogOpen] = useState<boolean>(false);
+  const [updateWorker, setUpdateWorker] = useState<ServiceWorker | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState<boolean>(false);
+  useEffect(() => {
+    const onReady = (ev: Event) => { setUpdateWorker((ev as CustomEvent<ServiceWorker>).detail); setUpdateDismissed(false); };
+    window.addEventListener("ct-update-ready", onReady);
+    return () => window.removeEventListener("ct-update-ready", onReady);
+  }, []);
+  const prevLogRef = useRef<Record<string, Entry[]> | null>(null);
+  useEffect(() => {
+    const prev = prevLogRef.current;
+    prevLogRef.current = log;
+    if (!prev) return;
+    const ops: OpLog[] = [];
+    const now = Date.now();
+    const dates = new Set([...Object.keys(prev), ...Object.keys(log)]);
+    dates.forEach((d) => {
+      const before = new Map((prev[d] || []).map((e) => [e.id, e]));
+      const after = new Map((log[d] || []).map((e) => [e.id, e]));
+      after.forEach((e, id) => {
+        const old = before.get(id);
+        if (!old) ops.push({ ts: now, type: "add", date: d, entry: e });
+        else if (JSON.stringify(old) !== JSON.stringify(e)) ops.push({ ts: now, type: "edit", date: d, entry: e, prev: old });
+      });
+      before.forEach((e, id) => { if (!after.has(id)) ops.push({ ts: now, type: "del", date: d, entry: e }); });
+    });
+    if (!ops.length) return;
+    setOplog((rows) => {
+      const cutoff = now - 7 * 24 * 3600 * 1000;
+      const next = [...ops, ...rows].filter((r) => r.ts >= cutoff).slice(0, 500);
+      try { localStorage.setItem("ct_oplog_v1", JSON.stringify(next)); } catch (e) { /* ignore */ }
+      return next;
+    });
+  }, [log]);
+  const restoreOp = (op: OpLog) => {
+    if (op.type === "del") {
+      if ((log[op.date] || []).some((e) => e.id === op.entry.id)) { flash("这条已经在记录里了"); return; }
+      restoreLogEntries(op.date, [op.entry]);
+      setLog((L: Record<string, Entry[]>) => ({ ...L, [op.date]: [...(L[op.date] || []), op.entry] }));
+      flash(`已恢复 ${op.entry.name}`);
+    } else if (op.type === "edit" && op.prev) {
+      const back = op.prev;
+      setLog((L: Record<string, Entry[]>) => ({ ...L, [op.date]: (L[op.date] || []).map((e) => e.id === back.id ? back : e) }));
+      flash(`已还原 ${back.name}`);
+    } else if (op.type === "add") {
+      noteLogEntriesDeleted(op.date, [op.entry.id]);
+      setLog((L: Record<string, Entry[]>) => ({ ...L, [op.date]: (L[op.date] || []).filter((e) => e.id !== op.entry.id) }));
+      flash(`已删除 ${op.entry.name}`);
+    }
+  };
+  const oplogPanel = oplogOpen ? (
+    <div data-testid="oplog" style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: "40vh", overflowY: "auto", marginTop: 8 }}>
+      {oplog.length === 0 ? <p className="ct-note">最近 7 天还没有操作记录。</p> : oplog.map((op, i) => (
+        <div key={`${op.ts}-${op.entry.id}-${i}`} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#cbb6c0" }}>
+          <span style={{ flex: "none", color: op.type === "del" ? "#ff8f5a" : op.type === "add" ? "#3dcc7a" : "#e3b34c", fontWeight: 700 }}>{op.type === "del" ? "删除" : op.type === "add" ? "添加" : "修改"}</span>
+          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{`${new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(op.ts)} · ${op.date.slice(5)} ${op.entry.meal} ${op.entry.name}${op.entry.grams ? ` ${r0(op.entry.grams)}g` : ""} · ${r0(op.entry.k)}kcal`}</span>
+          <button type="button" className="ct-sbtn" onClick={() => restoreOp(op)}>{op.type === "del" ? "恢复" : op.type === "edit" ? "还原" : "删除"}</button>
+        </div>
+      ))}
+    </div>
+  ) : null;
   useEffect(() => save("fl_body", body), [body]);
   const [water, setWater] = useState<Record<string, number>>(() => load<Record<string, number>>("fl_water", {}));
   const [supp, setSupp] = useState<Record<string, string[]>>(() => load<Record<string, string[]>>("fl_supp", {}));
@@ -1956,6 +2024,11 @@ export default function App() {
       {tab === "train" && <p className="ct-hsub" style={{ marginTop: -4 }}>{`${date} · ${slotNow?.part ? partLabel(slotNow.part, slotNow.partName) : "按星期训练"}`}</p>}
       {tab === "trend" && <p className="ct-hsub" style={{ marginTop: -4 }}>{`截至 ${date} · 上海日历`}</p>}
       {(tab === "log" || tab === "trend" || tab === "add" || tab === "train") && dateBar}
+      {updateWorker && !updateDismissed && <div className="ct-card" data-testid="update-banner" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <span style={{ flex: 1, fontSize: 14 }}>有新版本可用，更新后会刷新页面，记录不会丢。</span>
+        <button type="button" className="ct-sbtn" onClick={() => { try { sessionStorage.setItem("ct_update_confirmed", "1"); } catch (e) { /* ignore */ } updateWorker.postMessage("SKIP_WAITING"); }}>更新</button>
+        <button type="button" className="ct-sbtn" onClick={() => setUpdateDismissed(true)}>稍后</button>
+      </div>}
       {tab === "log" && <div className="ct-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div className="ct-chead"><h2 className="ct-ctitle">今日圆环</h2><span className={`ct-cycle ${kind}`} data-testid="day-type" data-kind={kind} data-manual={dayKinds[date] ? "1" : "0"}>{`${typeText}${dayKinds[date] ? "·手动" : ""}`}</span></div>
           <div className="ct-kinds fit3" role="group" aria-label="今日类型">{(["train", "cardio", "rest"] as DayKind[]).map((k) => <button type="button" key={k} className={`${k}${kind === k ? " on" : ""}`} aria-pressed={kind === k} onClick={() => pickKind(k)}>{dayKindLabel(k)}</button>)}</div>
@@ -2136,14 +2209,16 @@ export default function App() {
 
       {tab === "log" && entries.length === 0 && (
         <div className="ct-card ct-home-log">
-          <div className="ct-chead"><h2 className="ct-ctitle">今日记录</h2></div>
+          <div className="ct-chead"><h2 className="ct-ctitle">今日记录</h2><button type="button" className="ct-sbtn" aria-expanded={oplogOpen} onClick={() => setOplogOpen(!oplogOpen)}>操作日志</button></div>
+          {oplogPanel}
           <Btn label="＋ 添加第一条食物" variant="primary" full onClick={() => setTab("add")} />
         </div>
       )}
 
       {tab === "log" && entries.length > 0 && (
         <div className="ct-card ct-home-log">
-          <div className="ct-chead"><h2 className="ct-ctitle">今日记录</h2></div>
+          <div className="ct-chead"><h2 className="ct-ctitle">今日记录</h2><button type="button" className="ct-sbtn" aria-expanded={oplogOpen} onClick={() => setOplogOpen(!oplogOpen)}>操作日志</button></div>
+          {oplogPanel}
           <div className="ct-loglist">
             {[...MEALS, ...entries.map((e: Entry) => e.meal).filter((m: string, i: number, a: string[]) => m && !(MEALS as readonly string[]).includes(m) && a.indexOf(m) === i)].filter((m: string) => entries.some((e: Entry) => e.meal === m)).map((m: string) => {
               const es = entries.filter((e: Entry) => e.meal === m);
