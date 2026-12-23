@@ -412,8 +412,15 @@ export function noteLiftEntriesDeleted(date: string, ids: readonly unknown[], st
 
 function captureInto(state: Persisted, raw: Record<string, string | null>, now: number, storage: StorageLike): void {
   const present = explode(raw);
+  const explicit = readExplicit(storage);
   const seen = new Set<string>();
   for (const [key, value] of present) {
+    // 亲手删掉的条目又出现在本地包里（旧快照写回），按删除处理，绝不复活。
+    if (explicit.has(key)) {
+      const parts = key.split(SEP);
+      if (parts[0] === "fl_log" || parts[0] === "fl_lifts") forgetStoredEntries(parts[0], parts[1], [parts[2]], storage);
+      continue;
+    }
     seen.add(key);
     const clock = state.clocks[key];
     if (clock && clock.d === 0 && clock.v === value) continue;
@@ -429,11 +436,7 @@ function captureInto(state: Persisted, raw: Record<string, string | null>, now: 
     const livePresent = [...seen].filter((key) => key.startsWith(prefix)).length;
     if (liveClocks > 0 && (raw[root] == null || livePresent === 0)) protect.add(root);
   }
-  const explicit = readExplicit(storage);
   let explicitChanged = false;
-  for (const key of [...explicit]) {
-    if (seen.has(key)) { explicit.delete(key); explicitChanged = true; }
-  }
   for (const [key, clock] of Object.entries(state.clocks)) {
     if (seen.has(key) || clock.d === 1) continue;
     const root = key.split(SEP)[0];
@@ -445,7 +448,13 @@ function captureInto(state: Persisted, raw: Record<string, string | null>, now: 
     const stamp = Math.max(clock.t, now);
     state.queue = upsert(state.queue, { key, value: null, updatedAt: stamp, deleted: true });
     state.clocks[key] = { t: stamp, d: 1, v: null };
-    if (explicit.delete(key)) explicitChanged = true;
+  }
+  for (const key of [...explicit]) {
+    if (state.clocks[key]) continue;
+    const root = key.split(SEP)[0];
+    if (root !== "fl_log" && root !== "fl_lifts") continue;
+    state.queue = upsert(state.queue, { key, value: null, updatedAt: now, deleted: true });
+    state.clocks[key] = { t: now, d: 1, v: null };
   }
   if (explicitChanged) writeExplicit(storage, explicit);
 }
@@ -732,10 +741,11 @@ export class SyncEngine {
       // 同步成功后把本地已落盘的全部资料交给界面刷新，不只饮食记录：
       // 存储里已经是云端头像昵称、但界面还停在默认值时，writeSnapshot 认为没变化，不会发 patch。
       const applied: Record<string, string | null> = { ...(patch || {}) };
-      for (const key of TOP_KEYS) {
-        const stored = this.storage().getItem(key);
-        if (stored != null) applied[key] = stored;
-      }
+      // 只补发资料整包（头像昵称可能已在存储里、界面还是默认值）。
+      // 其余键若本次同步没改动存储，就不能拿存储快照覆盖界面上更新的编辑，
+      // 否则刚删掉/改小的食物会被旧快照写回，圆环数值不减少。
+      const storedProfile = this.storage().getItem("fl_profile_v2");
+      if (storedProfile != null) applied.fl_profile_v2 = storedProfile;
       if (Object.keys(applied).length) this.opts.onApply?.(applied);
       if (state.queue.length) {
         const more = state.queue.map((item) => ({ ...item }));

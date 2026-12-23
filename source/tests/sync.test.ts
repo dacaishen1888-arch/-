@@ -485,3 +485,30 @@ describe("empty doc guard", () => {
     expect(mergeWithRemotePriority(edited, remote, () => false).find((i) => i.key === "fl_tpl")?.value).toBe('{"新常规":[]}');
   });
 });
+
+describe("deleted food stays deleted", () => {
+  it("a stale snapshot writing a deleted entry back does not resurrect it", async () => {
+    const { items, storage, engine, clock } = loggedFoods();
+    await engine.login();
+    clock.now += 5000;
+    noteLogEntriesDeleted("2026-12-16", [2], storage);
+    // 旧快照把删掉的鸭腿饭又写回本地包（界面曾被旧快照覆盖的情形）。
+    storage.setItem("fl_log", JSON.stringify({ "2026-12-16": [entry(1, "香蕉"), entry(2, "鸭腿饭"), entry(3, "馒头")] }));
+    await engine.sync();
+    expect(items.get(`fl_log${SEP}2026-12-16${SEP}2`)?.deleted).toBe(true);
+    expect(readIds(storage).sort()).toEqual([1, 3]);
+  });
+
+  it("onApply does not replay an unchanged fl_log snapshot over newer UI edits", async () => {
+    const clock = { now: 1_700_000_000_000 };
+    const items = new Map<string, Queued>();
+    const storage = memoryStorage({ fl_log: JSON.stringify({ "2026-12-16": [entry(1, "香蕉")] }) });
+    const applied: Record<string, string | null>[] = [];
+    const engine = createSyncEngine({ storage, fetchImpl: cloudFetch(items, () => clock.now), now: () => clock.now, online: () => true, onApply: (patch) => applied.push(patch) });
+    await engine.login("a@b.cn", "123456");
+    applied.length = 0;
+    clock.now += 5000;
+    await engine.sync();
+    expect(applied.every((patch) => !("fl_log" in patch))).toBe(true);
+  });
+});
