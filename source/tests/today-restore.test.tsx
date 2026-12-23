@@ -158,3 +158,24 @@ describe("operation log", () => {
     expect(saved.some((r: { type: string }) => r.type === "del")).toBe(true);
   });
 });
+
+describe("update prompt", () => {
+  afterEach(() => cleanup());
+  it("shows a banner and only updates after the user confirms", () => {
+    localStorage.clear(); sessionStorage.clear(); window.scrollTo = () => {};
+    localStorage.setItem("fl_remind", "0"); localStorage.setItem("fl_profile_v29", "1"); localStorage.setItem("fl_profile_v35", "1");
+    localStorage.setItem("fl_body_fix_v73", "1"); localStorage.setItem("fl_goal_hold_v73", "1");
+    render(<App />);
+    const messages: string[] = [];
+    const fakeWorker = { postMessage: (m: string) => messages.push(m) };
+    fireEvent(window, new CustomEvent("ct-update-ready", { detail: fakeWorker }));
+    expect(screen.getByTestId("update-banner").textContent).toContain("有新版本");
+    fireEvent.click(screen.getByRole("button", { name: "稍后" }));
+    expect(screen.queryByTestId("update-banner")).toBeNull();
+    expect(messages).toEqual([]);
+    fireEvent(window, new CustomEvent("ct-update-ready", { detail: fakeWorker }));
+    fireEvent.click(screen.getByRole("button", { name: "更新" }));
+    expect(messages).toEqual(["SKIP_WAITING"]);
+    expect(sessionStorage.getItem("ct_update_confirmed")).toBe("1");
+  });
+});

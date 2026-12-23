@@ -1410,6 +1410,13 @@ export default function App() {
     return Array.isArray(rows) ? rows.filter((r) => r && r.ts >= cutoff && r.entry) : [];
   });
   const [oplogOpen, setOplogOpen] = useState<boolean>(false);
+  const [updateWorker, setUpdateWorker] = useState<ServiceWorker | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState<boolean>(false);
+  useEffect(() => {
+    const onReady = (ev: Event) => { setUpdateWorker((ev as CustomEvent<ServiceWorker>).detail); setUpdateDismissed(false); };
+    window.addEventListener("ct-update-ready", onReady);
+    return () => window.removeEventListener("ct-update-ready", onReady);
+  }, []);
   const prevLogRef = useRef<Record<string, Entry[]> | null>(null);
   useEffect(() => {
     const prev = prevLogRef.current;
@@ -2017,6 +2024,11 @@ export default function App() {
       {tab === "train" && <p className="ct-hsub" style={{ marginTop: -4 }}>{`${date} · ${slotNow?.part ? partLabel(slotNow.part, slotNow.partName) : "按星期训练"}`}</p>}
       {tab === "trend" && <p className="ct-hsub" style={{ marginTop: -4 }}>{`截至 ${date} · 上海日历`}</p>}
       {(tab === "log" || tab === "trend" || tab === "add" || tab === "train") && dateBar}
+      {updateWorker && !updateDismissed && <div className="ct-card" data-testid="update-banner" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <span style={{ flex: 1, fontSize: 14 }}>有新版本可用，更新后会刷新页面，记录不会丢。</span>
+        <button type="button" className="ct-sbtn" onClick={() => { try { sessionStorage.setItem("ct_update_confirmed", "1"); } catch (e) { /* ignore */ } updateWorker.postMessage("SKIP_WAITING"); }}>更新</button>
+        <button type="button" className="ct-sbtn" onClick={() => setUpdateDismissed(true)}>稍后</button>
+      </div>}
       {tab === "log" && <div className="ct-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div className="ct-chead"><h2 className="ct-ctitle">今日圆环</h2><span className={`ct-cycle ${kind}`} data-testid="day-type" data-kind={kind} data-manual={dayKinds[date] ? "1" : "0"}>{`${typeText}${dayKinds[date] ? "·手动" : ""}`}</span></div>
           <div className="ct-kinds fit3" role="group" aria-label="今日类型">{(["train", "cardio", "rest"] as DayKind[]).map((k) => <button type="button" key={k} className={`${k}${kind === k ? " on" : ""}`} aria-pressed={kind === k} onClick={() => pickKind(k)}>{dayKindLabel(k)}</button>)}</div>
