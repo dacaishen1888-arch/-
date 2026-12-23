@@ -1,4 +1,4 @@
-const C = "ct-v81";
+const C = "ct-v82";
 self.addEventListener("install", (e) => {
   // 不自动 skipWaiting：新版先等着，用户在弹窗里确认更新才激活。
   e.waitUntil(caches.open(C).then((c) => c.addAll(["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"])));

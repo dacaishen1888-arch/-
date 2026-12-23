@@ -1439,6 +1439,17 @@ export default function App() {
   });
   const [oplogOpen, setOplogOpen] = useState<boolean>(false);
   const [oplogSel, setOplogSel] = useState<Set<string>>(new Set());
+  const [oplogAll, setOplogAll] = useState<boolean>(false);
+  // 同一条食物只留最新一次操作，默认只看删除/修改，添加的收起来，日志不刷屏。
+  const oplogShown = (() => {
+    const seen = new Set<string>();
+    return oplog.filter((op) => {
+      const k = `${op.date}-${op.entry.id}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return oplogAll || op.type !== "add";
+    });
+  })();
   const [updateWorker, setUpdateWorker] = useState<ServiceWorker | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState<boolean>(false);
   useEffect(() => {
@@ -1460,7 +1471,7 @@ export default function App() {
       after.forEach((e, id) => {
         const old = before.get(id);
         if (!old) ops.push({ ts: now, type: "add", date: d, entry: e });
-        else if (JSON.stringify(old) !== JSON.stringify(e)) ops.push({ ts: now, type: "edit", date: d, entry: e, prev: old });
+        else if ([old.name, old.meal, old.grams, old.k, old.p, old.c, old.f].join("|") !== [e.name, e.meal, e.grams, e.k, e.p, e.c, e.f].join("|")) ops.push({ ts: now, type: "edit", date: d, entry: e, prev: old });
       });
       before.forEach((e, id) => { if (!after.has(id)) ops.push({ ts: now, type: "del", date: d, entry: e }); });
     });
@@ -1490,7 +1501,7 @@ export default function App() {
   };
   const opKey = (op: OpLog, i: number) => `${op.ts}-${op.entry.id}-${i}`;
   const restoreSelected = () => {
-    const picked = oplog.filter((op, i) => oplogSel.has(opKey(op, i)));
+    const picked = oplogShown.filter((op, i) => oplogSel.has(opKey(op, i)));
     if (!picked.length) return;
     picked.forEach((op) => restoreOp(op));
     setOplogSel(new Set());
@@ -1503,16 +1514,20 @@ export default function App() {
         <strong style={{ fontSize: 16, color: "#f6e7c1" }}>操作日志 · 最近 7 天</strong>
         <button type="button" className="ct-sbtn" aria-label="关闭操作日志" onClick={() => setOplogOpen(false)}>关闭</button>
       </div>
-      {oplog.length === 0 ? <p className="ct-note">最近 7 天还没有操作记录。</p> : <>
+      {oplogShown.length === 0 ? <p className="ct-note">{oplog.length ? "最近 7 天没有删除或修改记录。" : "最近 7 天还没有操作记录。"}</p> : <>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <button type="button" className="ct-sbtn" onClick={() => setOplogSel(oplogSel.size === oplog.length ? new Set() : new Set(oplog.map((op, i) => opKey(op, i))))}>{oplogSel.size === oplog.length ? "取消全选" : "全选"}</button>
+          <button type="button" className="ct-sbtn" onClick={() => setOplogSel(oplogSel.size === oplogShown.length ? new Set() : new Set(oplogShown.map((op, i) => opKey(op, i))))}>{oplogSel.size === oplogShown.length ? "取消全选" : "全选"}</button>
           <button type="button" className="ct-sbtn" disabled={!oplogSel.size} onClick={restoreSelected}>{`批量恢复${oplogSel.size ? ` (${oplogSel.size})` : ""}`}</button>
+          <button type="button" className="ct-sbtn" aria-pressed={oplogAll} onClick={() => { setOplogAll(!oplogAll); setOplogSel(new Set()); }}>{oplogAll ? "只看删除/修改" : "显示全部"}</button>
         </div>
-        {oplog.map((op, i) => (
+        {oplogShown.map((op, i) => (
         <div key={opKey(op, i)} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#cbb6c0" }}>
           <input type="checkbox" aria-label={`选择 ${op.entry.name}`} checked={oplogSel.has(opKey(op, i))} onChange={() => setOplogSel((s) => { const n = new Set(s); if (n.has(opKey(op, i))) n.delete(opKey(op, i)); else n.add(opKey(op, i)); return n; })} style={{ flex: "none", width: 18, height: 18, accentColor: "#d4376c" }} />
           <span style={{ flex: "none", color: op.type === "del" ? "#ff8f5a" : op.type === "add" ? "#3dcc7a" : "#e3b34c", fontWeight: 700 }}>{op.type === "del" ? "删除" : op.type === "add" ? "添加" : "修改"}</span>
-          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{`${new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(op.ts)} · ${op.date.slice(5)} ${op.entry.meal} ${op.entry.name}${op.entry.grams ? ` ${r0(op.entry.grams)}g` : ""} · ${r0(op.entry.k)}kcal`}</span>
+          <span style={{ flex: 1, minWidth: 0, lineHeight: 1.35 }}>
+            <span style={{ display: "block", color: "#f3e9ee" }}>{`${op.entry.meal} · ${op.entry.name}`}</span>
+            <span style={{ display: "block", fontSize: 12, color: "#a58b98" }}>{`${new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(op.ts)}${op.type === "edit" && op.prev?.grams && op.entry.grams ? ` · ${r0(op.prev.grams)}g → ${r0(op.entry.grams)}g` : op.entry.grams ? ` · ${r0(op.entry.grams)}g` : ""} · ${r0(op.entry.k)}kcal`}</span>
+          </span>
           <button type="button" className="ct-sbtn" onClick={() => restoreOp(op)}>{op.type === "del" ? "恢复" : op.type === "edit" ? "还原" : "删除"}</button>
         </div>
         ))}
